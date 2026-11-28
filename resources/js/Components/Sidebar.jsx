@@ -4,7 +4,8 @@ import {
     LayoutDashboard, Boxes, ClipboardList, ChartColumnBig,
     Database, History, Settings, Warehouse, ListCheck, ShelvingUnit, Layers,
     Tag, UserGroup, Component, Truck, UserShield, BuildingComplex, Plus,
-    Eye, MapPin, Barcode, Tags, ArrowLeftRight, Repeat
+    Eye, MapPin, Barcode, Tags, ArrowLeftRight, Repeat,
+    ClipboardPenLine
 } from "lucide-react";
 import { Link, usePage } from "@inertiajs/react";
 import logo from "../img/logo.png";
@@ -44,6 +45,7 @@ const SIDEBAR_MENUS = [
                 icon: ArrowLeftRight,
                 submenu: true,
                 submenuItems: [
+                    { title: "Inventory Adjustment", icon: ClipboardPenLine , href: "/inventory/inventoryadjustments"},
                     { title: "Deployments", icon: MapPin, href: "/inventory/deployments" },
                     { title: "Borrowing", icon: Repeat, href: "/inventory/borrowing" }
                 ]

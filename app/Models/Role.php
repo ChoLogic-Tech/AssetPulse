@@ -2,17 +2,19 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
+use Spatie\Permission\Models\Role as SpatieRole; // Extends Spatie's Role so permissions(), syncPermissions(), and users() work
 
-class Role extends Model
+class Role extends SpatieRole
 {
-    protected $table = 'roles';
+    protected $table = 'roles'; // Explicitly bind model to the roles table
 
-    // Disable Laravel's automatic created_at and updated_at handling if not in schema
-    public $timestamps = false; 
+    protected string $guard_name = 'web'; // Match default 'web' guard used by App\Models\User
+
+    public $timestamps = false; // Keep timestamps disabled since roles table has no created_at/updated_at in your setup
 
     protected $fillable = [
         'name',
         'description',
+        'guard_name',
     ];
 }

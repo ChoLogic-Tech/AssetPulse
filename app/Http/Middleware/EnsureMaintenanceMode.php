@@ -22,8 +22,7 @@ class EnsureMaintenanceMode
             return $next($request);
         }
 
-        // Allow logout, the dedicated maintenance login page, and login form submission (POST /login)
-        // while blocking direct GET /login visits during maintenance
+        // Allow logout, maintenance login page, and login form POST while blocking direct GET /login
         if (
             $request->is('logout')
             || $request->is('maintenance-login')
@@ -38,6 +37,7 @@ class EnsureMaintenanceMode
             return $next($request);
         }
 
+        // Clear any non-authorized session so blocked users cannot stay authenticated
         if ($user) {
             Auth::guard('web')->logout();
             $request->session()->invalidate();
@@ -51,16 +51,29 @@ class EnsureMaintenanceMode
 
     private function isAuthorizedDuringMaintenance(User $user): bool
     {
-        // Only role_id = 1 (Super Admin) is allowed by role
-        $allowedRoleIds = [1];
-
-        if (isset($user->role_id) && in_array((int) $user->role_id, $allowedRoleIds, true)) {
+        // Fallback check if a legacy role_id column is present
+        if (isset($user->role_id) && (int) $user->role_id === 1) {
             return true;
         }
 
-        $rawEmails = (string) config('app.maintenance_allowed_emails', '');
-        $allowedEmails = array_filter(array_map('trim', explode(',', $rawEmails)));
+        // Check Spatie role and permission
+        if (method_exists($user, 'hasRole') && $user->hasRole('Super Admin')) {
+            return true;
+        }
 
-        return ! empty($user->email) && in_array($user->email, $allowedEmails, true);
+        if (method_exists($user, 'can') && $user->can('Manage Maintenance Mode')) {
+            return true;
+        }
+
+        // Case-insensitive email allowlist check
+        $rawEmails = (string) config('app.maintenance_allowed_emails', '');
+        $allowedEmails = collect(explode(',', $rawEmails))
+            ->map(fn ($email) => strtolower(trim($email)))
+            ->filter()
+            ->all();
+
+        $userEmail = strtolower(trim((string) ($user->email ?? '')));
+
+        return $userEmail !== '' && in_array($userEmail, $allowedEmails, true);
     }
 }

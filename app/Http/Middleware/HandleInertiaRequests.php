@@ -52,15 +52,17 @@ class HandleInertiaRequests extends Middleware
                     'created_at' => $user->created_at,
                     'role_name' => $user->role_name ?? $user->role?->name,
                     'property_name' => $user->property_name ?? $user->property?->name,
+                    'roles' => method_exists($user, 'getRoleNames') ? $user->getRoleNames()->values()->all() : [],
+                    'permissions' => method_exists($user, 'getAllPermissions') ? $user->getAllPermissions()->pluck('name')->values()->all() : [],
                     // Note: remember_token and password are completely omitted here
                 ] : null,
             ],
             'appVersion' => config('app.version', 'v1.0.0'),
             'client_ip' => $request->ip(),
             'flash' => [
-                'success' => fn () =>$request->session()->get('success'),
-                'error' => fn () =>$request->session()->get('error'),
-            ]
+                'success' => fn () => $request->session()->get('success'),
+                'error' => fn () => $request->session()->get('error'),
+            ],
         ];
     }
 }

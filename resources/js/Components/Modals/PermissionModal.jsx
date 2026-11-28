@@ -1,94 +1,91 @@
 import React, { useEffect } from 'react';
-import { router, useForm } from '@inertiajs/react';
-import { Shield, X, CheckCircle2 } from 'lucide-react';
+import { useForm } from '@inertiajs/react'; // Inertia form helper for submitting and showing validation errors
+import { KeyRound, X, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 
-export function PermissionModal({ 
-  isOpen, 
-  onClose, 
-  mode = 'create', 
-  role = null, 
-  onSuccessCreate, 
-  onSuccessUpdate 
+export function PermissionModal({
+  isOpen,
+  onClose,
+  mode = 'create', // 'create' or 'edit'
+  permission = null, // Receives `permission` object when editing
 }) {
   const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
     name: '',
-    description: '',
+    description: '', // Permission description field
   });
 
   useEffect(() => {
-    if (isOpen) {
-      clearErrors();
-      if (mode === 'edit' && role) {
-        setData({
-          name: role.name || '',
-          description: role.description || '',
-        });
-      } else {
-        reset();
-      }
-    }
-  }, [isOpen, mode, role]);
+    if (!isOpen) return;
+    clearErrors(); // Clear old errors when modal opens
 
-  if (!isOpen) return null;
+    if (mode === 'edit' && permission) {
+      setData({
+        name: permission.name || '', // Prefill permission name when editing
+        description: permission.description || '', // Prefill permission description when editing
+      });
+    } else {
+      reset(); // Reset fields when creating
+    }
+  }, [isOpen, mode, permission]);
+
+  if (!isOpen) return null; // Hide modal when closed
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (processing) return; // Prevent double submits
 
-    if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('roles.store'), {
-          onSuccess: () => {
-            onClose();
-            setTimeout (() => resolve({ name: data.name }), 500); // Pulls name directly from form state
-            reset();
-          },
-          onError: (errors) => {
-            reject(errors);
-          },
-        });
-      });
+    const isCreate = mode === 'create';
+    const submittedName = data.name.trim(); // Save name before reset
 
-      toast.promise(createPromise, {
-        loading: 'Creating role...',
-        success: (res) => `Role "${res.name}" successfully created.`,
-        error: 'Failed to create role. Please check the form for errors.',
-      });
+    const requestPromise = new Promise((resolve, reject) => {
+      const callbacks = {
+        preserveScroll: true,
+        onSuccess: () => {
+          onClose();
+          if (isCreate) reset();
+          resolve({ name: submittedName });
+        },
+        onError: (err) => {
+          const firstMessage = err?.name || err?.description || 'Please check the form for errors.'; // Surface first validation error
+          reject(new Error(firstMessage));
+        },
+      };
 
-    } else {
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('roles.update', role.id), {
-          onSuccess: () => {
-            onClose();
-            resolve({ name: data.name });
-          },
-          onError: (errors) => {
-            reject(errors);
-          },
-        });
-      });
+      if (isCreate) {
+        post(route('permissions.store'), callbacks); // Calls PermissionController@store
+      } else {
+        put(route('permissions.update', permission.id), callbacks); // Calls PermissionController@update
+      }
+    });
 
-      toast.promise(updatePromise, {
-        loading: 'Updating role...',
-        success: (res) => `Role "${res.name}" successfully updated.`,
-        error: 'Failed to update role. Please check the form for errors.',
-      });
-    }
+    toast.promise(requestPromise, {
+      loading: isCreate ? 'Creating permission...' : 'Updating permission...',
+      success: (res) =>
+        isCreate
+          ? `Permission "${res.name}" successfully created.`
+          : `Permission "${res.name}" successfully updated.`,
+      error: (err) =>
+        err instanceof Error
+          ? err.message
+          : 'Failed to save permission. Please check the form for errors.',
+    });
   };
-  
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
           <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-indigo-600" />
+            <KeyRound className="w-5 h-5 text-indigo-600" />
             <h3 className="font-bold text-slate-800">
               {mode === 'create' ? 'Add New Permission' : 'Edit Permission'}
             </h3>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition p-1 rounded-lg">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 transition p-1 rounded-lg"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -101,11 +98,11 @@ export function PermissionModal({
             <input
               type="text"
               value={data.name}
-              onChange={(e) => setData('name', e.target.value)}
-              placeholder="e.g. Create, Update, Delete"
+              onChange={(e) => setData('name', e.target.value)} // Update permission name in form state
+              placeholder="e.g. View Settings, Manage Warehouse Stock"
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20"
             />
-            {errors.name && <p className="text-xs text-rose-600 mt-1">{errors.name}</p>}
+            {errors.name && <p className="text-xs text-rose-600 mt-1">{errors.name}</p>} {/* Validation error for permission name */}
           </div>
 
           <div>
@@ -115,11 +112,11 @@ export function PermissionModal({
             <textarea
               rows="3"
               value={data.description}
-              onChange={(e) => setData('description', e.target.value)}
-              placeholder="Describe what access or privileges this permission has..."
+              onChange={(e) => setData('description', e.target.value)} // Update permission description in form state
+              placeholder="Describe what action or module this permission controls..."
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 resize-none"
             />
-            {errors.description && <p className="text-xs text-rose-600 mt-1">{errors.description}</p>}
+            {errors.description && <p className="text-xs text-rose-600 mt-1">{errors.description}</p>} {/* Validation error for description */}
           </div>
 
           <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
@@ -135,15 +132,13 @@ export function PermissionModal({
               disabled={processing}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition disabled:opacity-50"
             >
-            <CheckCircle2 className="w-4 h-4" />
-              {processing 
-                ? (mode === 'create' ? 'Creating...' : 'Saving...') 
-                : (mode === 'create' ? 'Create Permission' : 'Save Changes')
-              }
+              <CheckCircle2 className="w-4 h-4" />
+              {processing
+                ? (mode === 'create' ? 'Creating...' : 'Saving...')
+                : (mode === 'create' ? 'Create Permission' : 'Save Changes')}
             </button>
           </div>
         </form>
-
       </div>
     </div>
   );

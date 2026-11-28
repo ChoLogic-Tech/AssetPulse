@@ -134,7 +134,7 @@ return [
     */
 
     
-    'maintenance_mode' => env('APP_MAINTENANCE_MODE', false),
+    'maintenance_mode' => filter_var(env('APP_MAINTENANCE_MODE', false), FILTER_VALIDATE_BOOL),
 
     'maintenance_allowed_emails' => env('MAINTENANCE_ALLOWED_EMAILS'),
 

@@ -1,14 +1,17 @@
 <?php
 
 use App\Http\Controllers\AssetUnitController;
+use App\Http\Controllers\BorrowingController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeploymentController;
-use App\Http\Controllers\BorrowingController;
+use App\Http\Controllers\InventoryAdjustmentController;
 use App\Http\Controllers\ItemMasterController;
 use App\Http\Controllers\LocationController;
+use App\Http\Controllers\MaintenanceModeController;
 use App\Http\Controllers\ModelController;
+use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\PropertyController;
 use App\Http\Controllers\PropertyInventoryController;
 use App\Http\Controllers\PropertyStockInController;
@@ -61,7 +64,7 @@ Route::middleware('guest')->group(function () {
             FILTER_VALIDATE_BOOLEAN
         );
 
-        // Enforce Super Admin or allowlisted email access when maintenance mode is active
+        // Enforce Super Admin, Manage Maintenance Mode permission, or allowlisted email during maintenance
         if ($maintenanceEnabled) {
             $candidate = User::where($fieldType, $loginValue)->first();
 
@@ -74,6 +77,8 @@ Route::middleware('guest')->group(function () {
             $isAllowed = $candidate
                 && (
                     (isset($candidate->role_id) && in_array((int) $candidate->role_id, $allowedRoleIds, true))
+                    || (method_exists($candidate, 'hasRole') && $candidate->hasRole('Super Admin'))
+                    || (method_exists($candidate, 'can') && $candidate->can('Manage Maintenance Mode'))
                     || (! empty($candidate->email) && in_array(strtolower($candidate->email), $allowedEmails, true))
                 );
 
@@ -123,7 +128,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->name('propertyinventory');
         Route::get('/propertystockin', [PropertyStockInController::class, 'index'])
             ->name('propertystockin.index');
+
+        // Transaction views (renders Inventory/Transaction/*)
+        Route::get('/inventoryadjustments', [InventoryAdjustmentController::class, 'index'])
+            ->name('inventoryadjustments');
     });
+
+    // Inventory adjustment store action
+    Route::post('/inventory-adjustments', [InventoryAdjustmentController::class, 'store'])
+        ->name('inventory-adjustments.store');
 
     // Requisitions pages
     Route::prefix('requisitions')->name('requisitions.')->group(function () {
@@ -171,6 +184,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/properties', [PropertyController::class, 'store'])->name('properties.store');
         Route::put('/properties/{property}', [PropertyController::class, 'update'])->name('properties.update');
         Route::delete('/properties/{property}', [PropertyController::class, 'destroy'])->name('properties.destroy');
+
+        // Toggle APP_MAINTENANCE_MODE (allowed for Super Admin or Manage Maintenance Mode)
+        Route::put('/maintenance-mode', [MaintenanceModeController::class, 'update'])
+            ->middleware('role_or_permission:Super Admin|Manage Maintenance Mode')
+            ->name('maintenance-mode.update');
     });
 
     // Logout handler
@@ -213,11 +231,19 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/{user}', [UserController::class, 'destroy'])->name('destroy');
     });
 
-    // Roles CRUD actions
+    // Roles CRUD actions & role permission syncing
     Route::prefix('roles')->name('roles.')->group(function () {
         Route::post('/', [RoleController::class, 'store'])->name('store');
         Route::put('/{role}', [RoleController::class, 'update'])->name('update');
         Route::delete('/{role}', [RoleController::class, 'destroy'])->name('destroy');
+        Route::put('/{role}/permissions', [RoleController::class, 'syncPermissions'])->name('permissions.sync');
+    });
+
+    // Permissions CRUD actions
+    Route::prefix('permissions')->name('permissions.')->group(function () {
+        Route::post('/', [PermissionController::class, 'store'])->name('store');
+        Route::put('/{permission}', [PermissionController::class, 'update'])->name('update');
+        Route::delete('/{permission}', [PermissionController::class, 'destroy'])->name('destroy');
     });
 
     // Serialized asset units CRUD actions

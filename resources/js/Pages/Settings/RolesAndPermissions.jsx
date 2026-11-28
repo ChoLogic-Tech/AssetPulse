@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import {
-  ShieldCheck, Search, Plus, Shield,
+  ShieldCheck, Search, Plus, Shield, KeyRound,
   Edit3, Trash2, AlertTriangle, Loader2,
-  ChevronLeft, ChevronRight, Users
+  ChevronLeft, ChevronRight, Users, Wrench
 } from 'lucide-react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { RoleModal } from '@/Components/Modals/RoleModal';
 import { PermissionModal } from '@/Components/Modals/PermissionModal';
+import { RolePermissionsModal } from '@/Components/Modals/RolePermissionsModal';
 import { toast } from 'sonner';
 
 const ITEMS_PER_PAGE = 10;
@@ -39,7 +40,7 @@ function PaginationBar({
             type="button"
             disabled={currentPage === 1}
             onClick={() => onPageChange(currentPage - 1)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
             Previous
@@ -54,7 +55,7 @@ function PaginationBar({
             type="button"
             disabled={currentPage === totalPages}
             onClick={() => onPageChange(currentPage + 1)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none transition"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition"
           >
             Next
             <ChevronRight className="w-3.5 h-3.5" />
@@ -65,34 +66,52 @@ function PaginationBar({
   );
 }
 
-// Helper to read active user count from role or permission record
 const getActiveUsersCount = (record) => {
   if (!record) return 0;
   return Number(record.active_users_count ?? record.assigned_users_count ?? 0);
 };
 
-export default function Roles({ roles = [], permissions = [] }) {
-  // Role State
+export default function RolesAndPermissions({
+  roles = [],
+  permissions = [],
+  maintenanceMode = false,
+}) {
+  const { auth } = usePage().props;
+  const authUser = auth?.user;
+  const userRoles = Array.isArray(authUser?.roles) ? authUser.roles : [];
+  const userPermissions = Array.isArray(authUser?.permissions) ? authUser.permissions : [];
+
+  const canManageMaintenance =
+    userRoles.includes('Super Admin') ||
+    userPermissions.includes('Manage Maintenance Mode') ||
+    authUser?.role_name === 'Super Admin' ||
+    Number(authUser?.role_id) === 1;
+
+  const [isTogglingMaintenance, setIsTogglingMaintenance] = useState(false);
+
+  // Role table and modal state
   const [searchRoleQuery, setSearchRoleQuery] = useState('');
   const [rolePage, setRolePage] = useState(1);
   const [selectedRole, setSelectedRole] = useState(null);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [roleModalMode, setRoleModalMode] = useState('create');
 
-  // Permission State
+  // Role-to-permission modal state (null means closed)
+  const [roleForPermissions, setRoleForPermissions] = useState(null);
+
+  // Permission table and modal state
   const [searchPermissionQuery, setSearchPermissionQuery] = useState('');
   const [permissionPage, setPermissionPage] = useState(1);
   const [selectedPermission, setSelectedPermission] = useState(null);
   const [isPermissionModalOpen, setIsPermissionModalOpen] = useState(false);
   const [permissionModalMode, setPermissionModalMode] = useState('create');
 
-  // Delete Confirmation Modal State (supports either 'role' or 'permission')
+  // Shared delete confirmation modal state
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [itemToDelete, setItemToDelete] = useState(null); // { type: 'role' | 'permission', item: object }
+  const [itemToDelete, setItemToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
-  // Reset page to 1 when search query or list size changes
   useEffect(() => {
     setRolePage(1);
   }, [searchRoleQuery, roles.length]);
@@ -101,7 +120,33 @@ export default function Roles({ roles = [], permissions = [] }) {
     setPermissionPage(1);
   }, [searchPermissionQuery, permissions.length]);
 
-  // --- Role Handlers ---
+  const handleToggleMaintenanceMode = () => {
+    if (isTogglingMaintenance || !canManageMaintenance) return;
+
+    const nextState = !Boolean(maintenanceMode);
+    const endpoint =
+      typeof window !== 'undefined' && typeof window.route === 'function'
+        ? window.route('settings.maintenance-mode.update')
+        : '/settings/maintenance-mode';
+
+    router.put(
+      endpoint,
+      { enabled: nextState },
+      {
+        preserveScroll: true,
+        onStart: () => setIsTogglingMaintenance(true),
+        onSuccess: () =>
+          toast.success(
+            nextState ? 'Maintenance mode enabled.' : 'Maintenance mode disabled.'
+          ),
+        onError: () =>
+          toast.error('Failed to update maintenance mode. Check your permissions.'),
+        onFinish: () => setIsTogglingMaintenance(false),
+      }
+    );
+  };
+
+  // Role modal handlers
   const handleOpenCreateRole = () => {
     setSelectedRole(null);
     setRoleModalMode('create');
@@ -120,7 +165,11 @@ export default function Roles({ roles = [], permissions = [] }) {
     setIsDeleteModalOpen(true);
   };
 
-  // --- Permission Handlers ---
+  const handleOpenAssignPermissions = (role) => {
+    setRoleForPermissions(role);
+  };
+
+  // Permission modal handlers
   const handleOpenCreatePermission = () => {
     setSelectedPermission(null);
     setPermissionModalMode('create');
@@ -139,7 +188,7 @@ export default function Roles({ roles = [], permissions = [] }) {
     setIsDeleteModalOpen(true);
   };
 
-  // --- Shared Delete Handler ---
+  // Delete modal handlers
   const handleCloseDeleteModal = () => {
     if (isDeleting) return;
     setIsDeleteModalOpen(false);
@@ -147,7 +196,6 @@ export default function Roles({ roles = [], permissions = [] }) {
     setDeleteError('');
   };
 
-  // Extract a readable delete error message from validation errors or flash props
   const resolveDeleteError = (errors, page, isRole) => {
     const fieldKey = isRole ? 'role' : 'permission';
     const fieldError = errors?.[fieldKey];
@@ -176,7 +224,6 @@ export default function Roles({ roles = [], permissions = [] }) {
         onStart: () => setIsDeleting(true),
         onSuccess: (page) => {
           const errorFlash = page.props.flash?.error;
-
           if (errorFlash) {
             setDeleteError(errorFlash);
             reject(new Error(errorFlash));
@@ -209,7 +256,7 @@ export default function Roles({ roles = [], permissions = [] }) {
     });
   };
 
-  // Filtered & Paginated Roles (10 per page)
+  // Search and pagination for Roles
   const filteredRoles = roles.filter((role) =>
     role.name?.toLowerCase().includes(searchRoleQuery.toLowerCase()) ||
     role.description?.toLowerCase().includes(searchRoleQuery.toLowerCase())
@@ -221,7 +268,7 @@ export default function Roles({ roles = [], permissions = [] }) {
     safeRolePage * ITEMS_PER_PAGE
   );
 
-  // Filtered & Paginated Permissions (10 per page)
+  // Search and pagination for Permissions
   const filteredPermissions = permissions.filter((permission) =>
     permission.name?.toLowerCase().includes(searchPermissionQuery.toLowerCase()) ||
     permission.description?.toLowerCase().includes(searchPermissionQuery.toLowerCase())
@@ -242,8 +289,7 @@ export default function Roles({ roles = [], permissions = [] }) {
     <AuthenticatedLayout pageTitle={['Settings', 'User Management', 'Roles & Permissions']}>
       <Head title="Roles & Permissions Directory" />
       <div className="p-6 space-y-6 bg-slate-50 min-h-screen">
-
-        {/* Roles Header Section */}
+        {/* Roles Header */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold text-slate-800 flex items-center gap-2">
@@ -251,17 +297,43 @@ export default function Roles({ roles = [], permissions = [] }) {
               Roles Management
             </h1>
             <p className="text-sm text-slate-500">
-              Configure access scopes, system roles, and role descriptions for authorization.
+              Configure access scopes, system roles, and role permissions for authorization.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreateRole}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Add New Role
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {canManageMaintenance && (
+              <button
+                type="button"
+                disabled={isTogglingMaintenance}
+                onClick={handleToggleMaintenanceMode}
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2 font-medium text-sm rounded-lg shadow-sm cursor-pointer transition disabled:opacity-50 ${
+                  maintenanceMode
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-amber-600 hover:bg-amber-700 text-white'
+                }`}
+              >
+                {isTogglingMaintenance ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Wrench className="w-4 h-4" />
+                )}
+                {isTogglingMaintenance
+                  ? 'Updating...'
+                  : maintenanceMode
+                    ? 'Maintenance: ON (Disable)'
+                    : 'Maintenance: OFF (Enable)'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleOpenCreateRole}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm cursor-pointer transition"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Role
+            </button>
+          </div>
         </div>
 
         {/* Roles Search Bar */}
@@ -286,45 +358,60 @@ export default function Roles({ roles = [], permissions = [] }) {
                 <tr>
                   <th className="py-3.5 px-4">Role Name</th>
                   <th className="py-3.5 px-4">Description / Scope</th>
+                  <th className="py-3.5 px-4">Assigned Permissions</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {paginatedRoles.length > 0 ? (
-                  paginatedRoles.map((role) => (
-                    <tr key={role.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900 flex items-center gap-2">
-                          <Shield className="w-4 h-4 text-indigo-600" />
-                          {role.name}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-600 max-w-md">
-                        {role.description || 'No description provided.'}
-                      </td>
-                      <td className="py-3.5 px-4 text-right space-x-1">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditRole(role)}
-                          title="Edit Role"
-                          className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDeleteRole(role)}
-                          title="Delete Role"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
+                  paginatedRoles.map((role) => {
+                    const rolePerms = Array.isArray(role.permissions) ? role.permissions : [];
+
+                    return (
+                      <tr key={role.id} className="hover:bg-slate-50/80 transition">
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-900 flex items-center gap-2">
+                            <Shield className="w-4 h-4 text-indigo-600" />
+                            {role.name}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-600 max-w-md">
+                          {role.description || 'No description provided.'}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAssignPermissions(role)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer transition"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>{rolePerms.length} assigned</span>
+                          </button>
+                        </td>
+                        <td className="py-3.5 px-4 text-right space-x-1">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditRole(role)}
+                            title="Edit Role"
+                            className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md cursor-pointer transition"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDeleteRole(role)}
+                            title="Delete Role"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 ) : (
                   <tr>
-                    <td colSpan="3" className="py-8 text-center text-slate-400 text-sm">
+                    <td colSpan="4" className="py-8 text-center text-slate-400 text-sm">
                       No roles found matching criteria.
                     </td>
                   </tr>
@@ -343,7 +430,7 @@ export default function Roles({ roles = [], permissions = [] }) {
           />
         </div>
 
-        {/* Permissions Header Section */}
+        {/* Permissions Header */}
         <div className="flex flex-col pt-8 md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
@@ -357,7 +444,7 @@ export default function Roles({ roles = [], permissions = [] }) {
           <button
             type="button"
             onClick={handleOpenCreatePermission}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm cursor-pointer transition"
           >
             <Plus className="w-4 h-4" />
             Add New Permission
@@ -407,7 +494,7 @@ export default function Roles({ roles = [], permissions = [] }) {
                           type="button"
                           onClick={() => handleOpenEditPermission(permission)}
                           title="Edit Permission"
-                          className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                          className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md cursor-pointer transition"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -415,7 +502,7 @@ export default function Roles({ roles = [], permissions = [] }) {
                           type="button"
                           onClick={() => handleOpenDeletePermission(permission)}
                           title="Delete Permission"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition"
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer transition"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -459,6 +546,14 @@ export default function Roles({ roles = [], permissions = [] }) {
           permission={selectedPermission}
         />
 
+        {/* Separated Role Permissions Assignment Modal */}
+        <RolePermissionsModal
+          isOpen={Boolean(roleForPermissions)}
+          onClose={() => setRoleForPermissions(null)}
+          role={roleForPermissions}
+          permissions={permissions}
+        />
+
         {/* Delete Confirmation Modal */}
         {isDeleteModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
@@ -476,7 +571,6 @@ export default function Roles({ roles = [], permissions = [] }) {
                   </p>
                 </div>
 
-                {/* Labeled warning banner when assigned to active users */}
                 {hasActiveUsers && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-left text-xs text-amber-900 space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -509,7 +603,7 @@ export default function Roles({ roles = [], permissions = [] }) {
                     type="button"
                     disabled={isDeleting}
                     onClick={handleCloseDeleteModal}
-                    className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition disabled:opacity-50"
+                    className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer transition disabled:opacity-50"
                   >
                     Cancel
                   </button>
@@ -517,7 +611,7 @@ export default function Roles({ roles = [], permissions = [] }) {
                     type="button"
                     disabled={isDeleting}
                     onClick={confirmDelete}
-                    className="px-4 py-2 text-sm font-medium text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition disabled:opacity-50 inline-flex items-center gap-1.5"
+                    className="px-4 py-2 text-sm font-medium text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm cursor-pointer transition disabled:opacity-50 inline-flex items-center gap-1.5"
                   >
                     {isDeleting && <Loader2 className="w-4 h-4 animate-spin" />}
                     {isDeleting ? 'Deleting...' : 'Yes, Delete'}
