@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'; // React hooks for local modal selection state
 import { KeyRound, CheckCircle2, X } from 'lucide-react'; // Icons matching your UI style
-import { router } from '@inertiajs/react'; // Inertia router for sending the PUT sync request
+import { router, usePage } from '@inertiajs/react'; // Inertia router and shared page props
 import { toast } from 'sonner'; // Toast notifications
 
 // Groups flat permissions into module categories based on permission name
@@ -61,6 +61,15 @@ export function RolePermissionsModal({
   role = null, // Role whose permissions are being assigned
   permissions = [], // Full list of available permissions from backend
 }) {
+  const { auth } = usePage().props; // Read authenticated user shared via HandleInertiaRequests
+  const userPermissions = auth?.user?.permissions ?? [];
+
+  // Allow editing if user has Manage Roles or Manage Permissions; otherwise view-only
+  const canEditPermissions =
+    userPermissions.includes('Manage Roles') ||
+    userPermissions.includes('Manage Permissions');
+  const isReadOnly = !canEditPermissions;
+
   const [selectedPermissionIds, setSelectedPermissionIds] = useState([]); // Tracks checked permission IDs
   const [isSyncing, setIsSyncing] = useState(false); // Disables buttons while saving
 
@@ -79,6 +88,8 @@ export function RolePermissionsModal({
 
   // Toggle a single permission checkbox on or off
   const togglePermissionSelection = (permissionId) => {
+    if (isReadOnly) return; // Block state changes in read-only mode
+
     const idNum = Number(permissionId);
     setSelectedPermissionIds((prev) =>
       prev.includes(idNum) ? prev.filter((id) => id !== idNum) : [...prev, idNum]
@@ -87,6 +98,8 @@ export function RolePermissionsModal({
 
   // Select all permissions in a category, or unselect all if every item in that group is checked
   const handleToggleCategory = (categoryIds) => {
+    if (isReadOnly) return; // Block bulk toggles in read-only mode
+
     const allSelected =
       categoryIds.length > 0 && categoryIds.every((id) => selectedPermissionIds.includes(id));
 
@@ -99,7 +112,7 @@ export function RolePermissionsModal({
 
   // Persist selected permission IDs to Spatie via RoleController@syncPermissions
   const handleSave = () => {
-    if (isSyncing) return; // Prevent double submits
+    if (isSyncing || isReadOnly) return; // Prevent saving in read-only mode or double submits
 
     const syncPromise = new Promise((resolve, reject) => {
       router.put(
@@ -139,6 +152,11 @@ export function RolePermissionsModal({
             <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
               {selectedPermissionIds.length} selected
             </span>
+            {isReadOnly && (
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                Read-only
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -168,28 +186,36 @@ export function RolePermissionsModal({
                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
                         {categoryName} ({categoryPerms.length})
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCategory(categoryIds)} // Toggle all permissions in category
-                        className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 cursor-pointer" // Hand pointer on Select All / Unselect All
-                      >
-                        {allSelected ? 'Unselect All' : 'Select All'}
-                      </button>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCategory(categoryIds)} // Toggle all permissions in category
+                          className="text-[11px] font-medium text-indigo-600 hover:text-indigo-800 cursor-pointer" // Hand pointer on Select All / Unselect All
+                        >
+                          {allSelected ? 'Unselect All' : 'Select All'}
+                        </button>
+                      )}
                     </div>
 
                     <div className="p-1.5 divide-y divide-slate-100">
                       {categoryPerms.map((perm) => {
                         const checked = selectedPermissionIds.includes(Number(perm.id));
+
                         return (
                           <label
                             key={perm.id}
-                            className="flex items-start gap-2 px-2 py-1.5 rounded hover:bg-slate-50 cursor-pointer" // Hand pointer across entire row
+                            className={`flex items-start gap-2 px-2 py-1.5 rounded transition ${
+                              isReadOnly ? 'cursor-default opacity-80' : 'hover:bg-slate-50 cursor-pointer'
+                            }`}
                           >
                             <input
                               type="checkbox"
                               checked={checked} // Controlled checkbox state
+                              disabled={isReadOnly}
                               onChange={() => togglePermissionSelection(perm.id)}
-                              className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer" // Hand pointer on checkbox
+                              className={`mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-60 ${
+                                isReadOnly ? 'cursor-not-allowed' : 'cursor-pointer'
+                              }`}
                             />
                             <div className="leading-tight">
                               <div className="text-xs font-medium text-slate-800">
@@ -221,19 +247,21 @@ export function RolePermissionsModal({
             type="button"
             disabled={isSyncing}
             onClick={onClose}
-            className="px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer transition" // Hand pointer on Cancel
+            className="px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer transition border border-slate-300" // Hand pointer on Cancel 
           >
             Cancel
           </button>
-          <button
-            type="button"
-            disabled={isSyncing}
-            onClick={handleSave}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm cursor-pointer transition disabled:opacity-50" // Hand pointer on Save Permissions
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            {isSyncing ? 'Saving...' : 'Save Permissions'}
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm cursor-pointer transition disabled:opacity-50" // Hand pointer on Save Permissions
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {isSyncing ? 'Saving...' : 'Save Permissions'}
+            </button>
+          )}
         </div>
       </div>
     </div>

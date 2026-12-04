@@ -10,6 +10,7 @@ import { RoleModal } from '@/Components/Modals/RoleModal';
 import { PermissionModal } from '@/Components/Modals/PermissionModal';
 import { RolePermissionsModal } from '@/Components/Modals/RolePermissionsModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -324,15 +325,16 @@ export default function RolesAndPermissions({
                     : 'Maintenance: OFF (Enable)'}
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={handleOpenCreateRole}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm cursor-pointer transition"
-            >
-              <Plus className="w-4 h-4" />
-              Add New Role
-            </button>
+            <Can permission="Manage Roles">
+              <button
+                type="button"
+                onClick={handleOpenCreateRole}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm cursor-pointer transition"
+              >
+                <Plus className="w-4 h-4" />
+                Add New Role
+              </button>
+            </Can>
           </div>
         </div>
 
@@ -379,32 +381,36 @@ export default function RolesAndPermissions({
                           {role.description || 'No description provided.'}
                         </td>
                         <td className="py-3.5 px-4">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenAssignPermissions(role)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer transition"
-                          >
-                            <KeyRound className="w-3.5 h-3.5" />
-                            <span>{rolePerms.length} assigned</span>
-                          </button>
+                          <Can permission="View Assigned Permissions">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenAssignPermissions(role)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer transition"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              <span>{rolePerms.length} assigned</span>
+                            </button>
+                          </Can>
                         </td>
                         <td className="py-3.5 px-4 text-right space-x-1">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditRole(role)}
-                            title="Edit Role"
-                            className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md cursor-pointer transition"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenDeleteRole(role)}
-                            title="Delete Role"
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer transition"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <Can permission="Manage Roles">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditRole(role)}
+                              title="Edit Role"
+                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md cursor-pointer transition"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDeleteRole(role)}
+                              title="Delete Role"
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer transition"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </Can>
                         </td>
                       </tr>
                     );
@@ -441,14 +447,16 @@ export default function RolesAndPermissions({
               Define granular system capabilities that can be assigned to roles.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreatePermission}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm cursor-pointer transition"
-          >
-            <Plus className="w-4 h-4" />
-            Add New Permission
-          </button>
+          <Can permission="Manage Permissions">
+            <button
+              type="button"
+              onClick={handleOpenCreatePermission}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm cursor-pointer transition"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Permission
+            </button>
+          </Can>
         </div>
 
         {/* Permissions Search Bar */}
@@ -490,22 +498,24 @@ export default function RolesAndPermissions({
                         {permission.description || 'No description provided.'}
                       </td>
                       <td className="py-3.5 px-4 text-right space-x-1">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditPermission(permission)}
-                          title="Edit Permission"
-                          className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md cursor-pointer transition"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDeletePermission(permission)}
-                          title="Delete Permission"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer transition"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <Can permission="Manage Permissions">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditPermission(permission)}
+                            title="Edit Permission"
+                            className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md cursor-pointer transition"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDeletePermission(permission)}
+                            title="Delete Permission"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </Can>
                       </td>
                     </tr>
                   ))

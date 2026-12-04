@@ -8,6 +8,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { UserModal } from '@/Components/Modals/UserModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can'; // Import the 'can' component for permission checks
 
 const PAGE_SIZE = 10;
 
@@ -49,8 +50,8 @@ const getRoleBadgeStyle = (roleName) => {
 };
 
 export default function Users({ users = [], roles = [], properties = [], statuses = [] }) {
-  console.log("RAW USERS PROP:", users);
-  console.log("RAW ROLES PROP:", roles);
+  // console.log("RAW USERS PROP:", users);
+  // console.log("RAW ROLES PROP:", roles);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState('');
   const [selectedPropertyFilter, setSelectedPropertyFilter] = useState('');
@@ -161,6 +162,7 @@ export default function Users({ users = [], roles = [], properties = [], statuse
               Manage user credentials, assign property scopes, and configure system authorization roles.
             </p>
           </div>
+          <Can permission="Manage Users">
           <button 
             onClick={handleOpenCreate}
             className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
@@ -168,6 +170,7 @@ export default function Users({ users = [], roles = [], properties = [], statuse
             <UserPlus className="w-4 h-4" />
             Add New User
           </button>
+          </Can>
         </div>
 
         {/* Search & Filters */}
@@ -272,20 +275,24 @@ export default function Users({ users = [], roles = [], properties = [], statuse
                           {user.last_login_ip}
                         </td>
                         <td className="py-3.5 px-4 text-right space-x-1">
-                          <button 
-                            onClick={() => handleOpenEdit(user)}
-                            title="Edit User Details" 
-                            className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          <button 
-                            onClick={() => handleOpenDelete(user)}
-                            title="Delete Account" 
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <Can permission="Manage Users">
+                            <button 
+                              onClick={() => handleOpenEdit(user)}
+                              title="Edit User Details" 
+                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                           </Can>
+                          <Can permission="Manage Users"> 
+                            <button 
+                              onClick={() => handleOpenDelete(user)}
+                              title="Delete Account" 
+                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                            </Can>
                         </td>
                       </tr>
                     );

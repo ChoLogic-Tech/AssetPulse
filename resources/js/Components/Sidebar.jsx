@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { BiChevronLeftCircle, BiChevronDown } from "react-icons/bi";
 import {
     LayoutDashboard, Boxes, ClipboardList, ChartColumnBig,
@@ -10,7 +10,7 @@ import {
 import { Link, usePage } from "@inertiajs/react";
 import logo from "../img/logo.png";
 
-// Sidebar navigation structure with top-level links, dropdowns, and nested submenus
+// Sidebar navigation structure with optional `permission` keys
 const SIDEBAR_MENUS = [
     {
         title: "Dashboard",
@@ -69,6 +69,7 @@ const SIDEBAR_MENUS = [
     },
     {
         title: "Master Data",
+        permission: "View Master Data",
         icon: Database,
         submenu: true,
         submenuItems: [
@@ -90,15 +91,58 @@ const SIDEBAR_MENUS = [
     },
     {
         title: "Settings",
+        permission: "View Settings",
         icon: Settings,
         submenu: true,
         submenuItems: [
-            { title: "Users", icon: UserGroup, href: "/settings/users" },
-            { title: "Roles & Permissions", icon: UserShield, href: "/settings/rolesandpermissions" },
-            { title: "Property Assignments", icon: BuildingComplex, href: "/settings/properties" },
+            { title: "Users", icon: UserGroup, href: "/settings/users", permission: "View Users" },
+            { title: "Roles & Permissions", icon: UserShield, href: "/settings/rolesandpermissions", permission: "View Roles and Permissions" },
+            { title: "Property Assignments", icon: BuildingComplex, href: "/settings/properties", permission: "View Properties" },
         ]
     }
 ];
+
+// Check if a user's permissions list includes the item's required permission(s)
+function hasMenuPermission(userPermissions, permission) {
+    if (!permission) return true;
+    const list = Array.isArray(permission) ? permission : [permission];
+    if (list.length === 0) return true;
+    return list.some((perm) => userPermissions.includes(perm));
+}
+
+// Recursively filter menu items and drop empty submenus
+function filterSidebarMenus(menus, userPermissions) {
+    return menus.reduce((acc, item) => {
+        const selfAllowed = hasMenuPermission(userPermissions, item.permission);
+
+        if (item.submenu && Array.isArray(item.submenuItems)) {
+            const filteredChildren = filterSidebarMenus(item.submenuItems, userPermissions);
+
+            // Drop submenu parents that end up with zero permitted children
+            if (filteredChildren.length === 0) {
+                return acc;
+            }
+
+            // Allow if at least one child is permitted or the parent permission itself is granted
+            if (!selfAllowed && filteredChildren.length === 0) {
+                return acc;
+            }
+
+            acc.push({
+                ...item,
+                submenuItems: filteredChildren,
+            });
+            return acc;
+        }
+
+        if (!selfAllowed) {
+            return acc;
+        }
+
+        acc.push(item);
+        return acc;
+    }, []);
+}
 
 // Strip query strings/hashes so route matching stays accurate on filtered URLs
 function normalizePath(urlOrHref = "") {
@@ -119,12 +163,12 @@ function hasActiveNestedRoute(subItem, currentPath) {
     return subItem.submenuItems.some((nested) => isRouteActive(currentPath, nested.href));
 }
 
-// Find the top-level and nested menu indices matching the current URL
-function getActiveMenuIndices(currentUrl) {
+// Find the top-level and nested menu indices matching the current URL within filtered menus
+function getActiveMenuIndices(menus, currentUrl) {
     let activeMain = null;
     let activeSub = null;
 
-    SIDEBAR_MENUS.forEach((menu, index) => {
+    menus.forEach((menu, index) => {
         if (!menu.submenu || !Array.isArray(menu.submenuItems)) return;
 
         menu.submenuItems.forEach((subItem, subIndex) => {
@@ -152,30 +196,39 @@ function hasActiveChildRoute(menu, currentUrl) {
     });
 }
 
-// Collapsible left sidebar with smooth dropdown animations and instant active-route highlighting
+// Collapsible left sidebar with permission filtering, dropdown animations, and active-route highlighting
 export default function Sidebar() {
     const { url, props } = usePage();
     const { auth } = props;
     const currentUser = auth?.user;
+    const userPermissions = currentUser?.permissions ?? [];
+    console.log("auth user:", currentUser);
+    console.log("userPermissions:", userPermissions);
     const currentIp = props.client_ip;
     const appVersion = props?.appVersion || "v1.0.0";
+
+    // Filter menus for the current user's permissions before computing active indices
+    const visibleMenus = useMemo(
+        () => filterSidebarMenus(SIDEBAR_MENUS, userPermissions),
+        [userPermissions]
+    );
 
     // True when expanded (w-72), false when collapsed to compact rail (w-20)
     const [open, setOpen] = useState(true);
     // Stores open top-level dropdown indices so active route menus stay visible
     const [openDropdowns, setOpenDropdowns] = useState(() => {
-        const { activeMain } = getActiveMenuIndices(url);
+        const { activeMain } = getActiveMenuIndices(visibleMenus, url);
         return activeMain !== null ? [activeMain] : [];
     });
     // Stores the active second-level nested submenu index
     const [openSubDropdown, setOpenSubDropdown] = useState(() => {
-        const { activeSub } = getActiveMenuIndices(url);
+        const { activeSub } = getActiveMenuIndices(visibleMenus, url);
         return activeSub;
     });
 
     // Keep the active route's menu and nested submenu expanded on navigation
     const syncActiveRouteMenus = useCallback(() => {
-        const { activeMain, activeSub } = getActiveMenuIndices(url);
+        const { activeMain, activeSub } = getActiveMenuIndices(visibleMenus, url);
 
         setOpenDropdowns((prev) => {
             if (activeMain === null || prev.includes(activeMain)) return prev;
@@ -183,16 +236,17 @@ export default function Sidebar() {
         });
 
         setOpenSubDropdown((prev) => (activeSub !== null ? activeSub : prev));
-    }, [url]);
+    }, [visibleMenus, url]);
 
     // Sync active menus whenever the Inertia URL changes
     useEffect(() => {
         syncActiveRouteMenus();
-    }, [syncActiveRouteMenus]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [url]);
 
     // Toggle a top-level dropdown while preserving the active route's dropdown
     const handleDropdownToggle = (index) => {
-        const { activeMain, activeSub } = getActiveMenuIndices(url);
+        const { activeMain, activeSub } = getActiveMenuIndices(visibleMenus, url);
 
         if (!open) {
             setOpen(true);
@@ -281,7 +335,7 @@ export default function Sidebar() {
 
                     {/* Top-level navigation list */}
                     <ul className="mt-6 space-y-1">
-                        {SIDEBAR_MENUS.map((menu, index) => {
+                        {visibleMenus.map((menu, index) => {
                             const isDropdownOpen = menu.submenu && openDropdowns.includes(index) && open;
                             const isParentActive = menu.href
                                 ? isRouteActive(url, menu.href)

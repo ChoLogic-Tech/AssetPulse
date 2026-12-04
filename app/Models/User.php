@@ -11,8 +11,9 @@ class User extends Authenticatable
 {
     use HasRoles, HasFactory, Notifiable;
 
-    // Explicitly define table name
+    // Explicitly define table name and Spatie guard name
     protected $table = 'users';
+    protected $guard_name = 'web';
 
     // Enable created_at while disabling updated_at (since table only has created_at)
     public $timestamps = true;

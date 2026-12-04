@@ -52,12 +52,12 @@ export function PropertyModal({
 
     if (mode === 'create') {
       const createPromise = new Promise((resolve, reject) => {
-        post('/settings/properties', {
-          preserveScroll: true,
+        post(route('properties.store'), {
           onSuccess: () => {
             onClose();
             reset();
-            resolve({ name: submittedName });
+            setTimeout (() => resolve({ name: submittedName }), 500); // Pulls name directly from form state
+            reset();
           },
           onError: (err) => {
             reject(err);
@@ -73,7 +73,7 @@ export function PropertyModal({
       });
     } else {
       const updatePromise = new Promise((resolve, reject) => {
-        put(`/settings/properties/${initialData.id}`, {
+        put(route('properties.update', { property: initialData.id }), {
           preserveScroll: true,
           onSuccess: () => {
             onClose();

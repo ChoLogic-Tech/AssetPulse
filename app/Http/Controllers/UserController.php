@@ -28,13 +28,13 @@ class UserController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'fname'       => ['required', 'string', 'max:25'],
-            'lname'       => ['required', 'string', 'max:25'],
-            'username'    => ['required', 'string', 'max:20', 'unique:users'],
-            'email'       => ['required', 'string', 'max:20', 'unique:users'],
-            'role_id'     => ['required', 'exists:roles,id'],
-            'property_id' => ['required', 'exists:properties,id'],
-            'status'      => ['required'],
+            'fname'       => ['required', 'string', 'max:50'],
+            'lname'       => ['required', 'string', 'max:50'],
+            'username'    => ['required', 'string', 'max:50', 'unique:users,username'],
+            'email'       => ['required', 'string', 'email', 'max:100', 'unique:users,email'],
+            'role_id'     => ['required', 'integer', 'exists:roles,id'],
+            'property_id' => ['required', 'integer', 'exists:properties,id'],
+            'status'      => ['required', 'string', 'in:Active,Inactive'],
 
             'password' => [
                 'required',
@@ -59,6 +59,12 @@ class UserController extends Controller
                 'user_status' => $validated['status'],
             ]);
 
+            // Sync Spatie role in model_has_roles so permissions match role_id
+            $role = Role::find($validated['role_id']);
+            if ($role) {
+                $user->syncRoles([$role->name]);
+            }
+
             $fullName = trim($user->fname . ' ' . $user->lname);
 
             // Record user creation in audit logs
@@ -75,13 +81,13 @@ class UserController extends Controller
     public function update(Request $request, User $user)
     {
         $validated = $request->validate([
-            'fname'       => ['required', 'string', 'max:255'],
-            'lname'       => ['required', 'string', 'max:255'],
+            'fname'       => ['required', 'string', 'max:50'],
+            'lname'       => ['required', 'string', 'max:50'],
             // Ignore the current user's ID so unique validation doesn't fail on their own username/email
-            'username'    => ['required', 'string', 'max:255', 'unique:users,username,' . $user->id],
-            'email'       => ['required', 'string', 'email', 'max:255', 'unique:users,email,' . $user->id],
-            'role_id'     => ['required'],
-            'property_id' => ['required'],
+            'username'    => ['required', 'string', 'max:50', 'unique:users,username,' . $user->id],
+            'email'       => ['required', 'string', 'email', 'max:100', 'unique:users,email,' . $user->id],
+            'role_id'     => ['required', 'integer', 'exists:roles,id'],
+            'property_id' => ['required', 'integer', 'exists:properties,id'],
             'status'      => ['required', 'string', 'in:Active,Inactive'],
 
             // Password is optional on update
@@ -113,6 +119,12 @@ class UserController extends Controller
             }
 
             $user->update($userData);
+
+            // Keep Spatie role assignment in sync whenever role_id is updated
+            $role = Role::find($validated['role_id']);
+            if ($role) {
+                $user->syncRoles([$role->name]);
+            }
 
             $fullName = trim($user->fname . ' ' . $user->lname);
 

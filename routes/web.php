@@ -178,12 +178,22 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Settings pages & property CRUD actions
     Route::prefix('settings')->name('settings.')->group(function () {
-        Route::get('/users', [UserController::class, 'index'])->name('users.index');
-        Route::get('/rolesandpermissions', [RoleController::class, 'index'])->name('roles.index');
-        Route::get('/properties', [PropertyController::class, 'index'])->name('properties.index');
-        Route::post('/properties', [PropertyController::class, 'store'])->name('properties.store');
-        Route::put('/properties/{property}', [PropertyController::class, 'update'])->name('properties.update');
-        Route::delete('/properties/{property}', [PropertyController::class, 'destroy'])->name('properties.destroy');
+
+    // Apply permission middleware to the users index route
+        Route::get('/users', [UserController::class, 'index'])
+            ->middleware('permission:View Users')
+            ->name('users.index');
+
+        // Apply permission middleware to the roles and permissions index route
+        Route::get('/rolesandpermissions', [RoleController::class, 'index'])
+            ->middleware('permission:View Roles and Permissions')
+            ->name('roles.index');
+
+        // Apply permission middleware to the properties index route
+        Route::get('/properties', [PropertyController::class, 'index'])
+            ->middleware('permission:View Properties')
+            ->name('properties.index');
+
 
         // Toggle APP_MAINTENANCE_MODE (allowed for Super Admin or Manage Maintenance Mode)
         Route::put('/maintenance-mode', [MaintenanceModeController::class, 'update'])
@@ -226,24 +236,58 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Users CRUD actions
     Route::prefix('users')->name('users.')->group(function () {
-        Route::post('/', [UserController::class, 'store'])->name('store');
-        Route::put('/{user}', [UserController::class, 'update'])->name('update');
-        Route::delete('/{user}', [UserController::class, 'destroy'])->name('destroy');
+        Route::post('/', [UserController::class, 'store'])
+            ->middleware('permission:Manage Users')
+            ->name('store');
+        Route::put('/{user}', [UserController::class, 'update'])
+            ->middleware('permission:Manage Users')
+            ->name('update');
+        Route::delete('/{user}', [UserController::class, 'destroy'])
+            ->middleware('permission:Manage Users')
+            ->name('destroy');
     });
 
     // Roles CRUD actions & role permission syncing
     Route::prefix('roles')->name('roles.')->group(function () {
-        Route::post('/', [RoleController::class, 'store'])->name('store');
-        Route::put('/{role}', [RoleController::class, 'update'])->name('update');
-        Route::delete('/{role}', [RoleController::class, 'destroy'])->name('destroy');
-        Route::put('/{role}/permissions', [RoleController::class, 'syncPermissions'])->name('permissions.sync');
+        Route::post('/', [RoleController::class, 'store'])
+            ->middleware('permission:Manage Roles')
+            ->name('store');
+        Route::put('/{role}', [RoleController::class, 'update'])
+            ->middleware('permission:Manage Roles')
+            ->name('update');
+        Route::delete('/{role}', [RoleController::class, 'destroy'])
+            ->middleware('permission:Manage Roles')
+            ->name('destroy');
+        Route::put('/{role}/permissions', [RoleController::class, 'syncPermissions'])
+            ->middleware('permission:Manage Roles')
+            ->name('permissions.sync');
     });
 
     // Permissions CRUD actions
     Route::prefix('permissions')->name('permissions.')->group(function () {
-        Route::post('/', [PermissionController::class, 'store'])->name('store');
-        Route::put('/{permission}', [PermissionController::class, 'update'])->name('update');
-        Route::delete('/{permission}', [PermissionController::class, 'destroy'])->name('destroy');
+        Route::post('/', [PermissionController::class, 'store'])
+            ->middleware('permission:Manage Permissions')
+            ->name('store');
+        Route::put('/{permission}', [PermissionController::class, 'update'])
+            ->middleware('permission:Manage Permissions')
+            ->name('update');
+        Route::delete('/{permission}', [PermissionController::class, 'destroy'])
+            ->middleware('permission:Manage Permissions')
+            ->name('destroy');
+    });
+
+    // Property CRUD actions
+    Route::prefix('properties')->name('properties.')->group(function () {
+        // Apply permission middleware to the property CRUD actions
+        Route::post('/', [PropertyController::class, 'store'])
+            ->middleware('permission:Manage Properties')
+            ->name('store');
+        Route::put('/{property}', [PropertyController::class, 'update'])
+            ->middleware('permission:Manage Properties')
+            ->name('update');
+        Route::delete('/{property}', [PropertyController::class, 'destroy'])
+            ->middleware('permission:Manage Properties')
+            ->name('destroy');
     });
 
     // Serialized asset units CRUD actions

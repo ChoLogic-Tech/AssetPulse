@@ -7,6 +7,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { PropertyModal } from '@/Components/Modals/PropertyModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
 export default function Properties({ properties = [] }) {
   // Search and modal state for properties directory
@@ -109,14 +110,16 @@ export default function Properties({ properties = [] }) {
               Manage company-owned properties, resorts, offices, and operational hubs.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Add New Property
-          </button>
+          <Can permission="Manage Properties">
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Property
+            </button>
+          </Can>
         </div>
 
         {/* Search toolbar */}
@@ -154,6 +157,7 @@ export default function Properties({ properties = [] }) {
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-right space-x-1">
+                        <Can permission="Manage Properties">
                         <button
                           type="button"
                           onClick={() => handleOpenEdit(property)}
@@ -170,6 +174,7 @@ export default function Properties({ properties = [] }) {
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
+                        </Can>
                       </td>
                     </tr>
                   ))
