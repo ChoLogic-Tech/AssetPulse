@@ -7,6 +7,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { ModelModal } from '@/Components/Modals/ModelModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
 function getPageNumbers(currentPage, totalPages) {
   if (totalPages <= 7) {
@@ -175,14 +176,16 @@ export default function Models({ model = [], brands = [], itemmaster = [] }) {
               Manage hardware specifications and model versions for asset mapping.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Add New Model
-          </button>
+          <Can permission="Manage Models">
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Model
+            </button>
+          </Can>
         </div>
 
         {/* Filter and Search Bar */}
@@ -259,14 +262,17 @@ export default function Models({ model = [], brands = [], itemmaster = [] }) {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenView(item)}
-                              title="View Model Details"
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
+                            <Can permission="View Models">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenView(item)}
+                                title="View Model Details"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </Can>
+                            <Can permission="Manage Models">
                             <button
                               type="button"
                               onClick={() => handleOpenEdit(item)}
@@ -283,6 +289,7 @@ export default function Models({ model = [], brands = [], itemmaster = [] }) {
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
+                            </Can>
                           </div>
                         </td>
                       </tr>

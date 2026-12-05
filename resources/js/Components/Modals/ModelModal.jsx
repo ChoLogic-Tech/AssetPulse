@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Check, CheckCircle2, ChevronDown } from 'lucide-react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
 
 export function ModelModal({
@@ -11,6 +11,9 @@ export function ModelModal({
   brands = [],
 }) {
   const isViewOnly = mode === 'view';
+
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
 
   const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
     name: '',
@@ -23,6 +26,32 @@ export function ModelModal({
 
   const brandList = Array.isArray(brands) ? brands : [];
 
+  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  // Listens for 403 invalid responses and cleans up toasts on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
+
+  // Hydrates form and brand search input when modal opens
   useEffect(() => {
     if (!isOpen) return;
 
@@ -44,6 +73,7 @@ export function ModelModal({
     setShowSuggestions(false);
   }, [isOpen, initialData, mode]);
 
+  // Closes brand dropdown on outside click or Escape
   useEffect(() => {
     if (!showSuggestions) return;
 
@@ -89,6 +119,7 @@ export function ModelModal({
     setShowSuggestions(false);
   };
 
+  // Submits create or update request
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isViewOnly || processing) return;
@@ -99,48 +130,51 @@ export function ModelModal({
     }
 
     const modelName = data.name.trim();
+    dismissActiveToast();
 
     if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('models.store'), {
-          preserveScroll: true,
-          onSuccess: () => {
-            reset();
-            setBrandSearch('');
-            onClose();
-            setTimeout(() => resolve({ name: modelName }), 500);
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Adding model...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(createPromise, {
-        loading: 'Adding model...',
-        success: (res) => `Model "${res.name}" successfully created.`,
-        error: 'Failed to create model. Please check the form for errors.',
+      post(route('models.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          reset();
+          setBrandSearch('');
+          onClose();
+          toast.success(`Model "${modelName}" successfully created.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to create model. Please check the form for errors.', {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
       });
     } else {
       if (!initialData?.id) return;
 
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('models.update', initialData.id), {
-          preserveScroll: true,
-          onSuccess: () => {
-            onClose();
-            resolve({ name: modelName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Updating model...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(updatePromise, {
-        loading: 'Updating model...',
-        success: (res) => `Model "${res.name}" successfully updated.`,
-        error: 'Failed to update model. Please check the form for errors.',
+      put(route('models.update', initialData.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          onClose();
+          toast.success(`Model "${modelName}" successfully updated.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to update model. Please check the form for errors.', {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
       });
     }
   };
@@ -148,7 +182,6 @@ export function ModelModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-visible">
-        {/* Modal Header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 rounded-t-xl flex justify-between items-center">
           <h3 className="font-semibold text-slate-800">
             {mode === 'create' && 'Add New Model'}
@@ -164,7 +197,6 @@ export function ModelModal({
           </button>
         </div>
 
-        {/* Modal Form Body */}
         <form className="p-6 space-y-4" onSubmit={handleSubmit} noValidate>
           <div>
             <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
@@ -185,7 +217,6 @@ export function ModelModal({
             {errors.name && <p className="text-xs text-rose-600 mt-1">{errors.name}</p>}
           </div>
 
-          {/* Scrollable Searchable Brand Dropdown */}
           <div ref={brandDropdownRef} className="relative">
             <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
               Brand *
@@ -255,12 +286,11 @@ export function ModelModal({
             {errors.brand_id && <p className="text-xs text-rose-600 mt-1">{errors.brand_id}</p>}
           </div>
 
-          {/* Form Actions */}
           <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {isViewOnly ? 'Close' : 'Cancel'}
             </button>

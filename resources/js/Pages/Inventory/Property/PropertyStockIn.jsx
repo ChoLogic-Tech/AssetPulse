@@ -8,6 +8,7 @@ import {
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, usePage } from '@inertiajs/react';
 import { PropertyStockInModal } from '@/Components/Modals/PropertyStockInModal';
+import Can from '@/Components/Can';
 
 // Read UOM label from joined columns
 const getRawUom = (record) =>
@@ -113,14 +114,16 @@ export default function PropertyStockIn({
               Record direct stock-ins for specific properties and track latest and previous RF references.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsModalOpen(true)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-lg shadow-xs transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            New Property Stock-In
-          </button>
+          <Can permission="Manage Property Stock-In">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-lg shadow-xs transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Property Stock-In
+            </button>
+        </Can>
         </div>
 
         {/* Search input and property filter dropdown */}

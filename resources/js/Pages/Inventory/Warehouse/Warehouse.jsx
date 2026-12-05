@@ -12,6 +12,7 @@ import {
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head } from '@inertiajs/react';
 import { WarehouseItemModal } from '@/Components/Modals/WarehouseItemModal';
+import Can from '@/Components/Can';
 
 // Read UOM label from joined columns with fallback to 'Unit'
 const getRawUom = (record) =>
@@ -237,15 +238,17 @@ export default function Warehouse({ mainInventory = [], categories = [] }) {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenParStockModal(record)}
-                            title="View Details & Update Baseline Par Stock"
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
-                          >
-                            <SlidersHorizontal className="w-3.5 h-3.5" />
-                            Set Par Stock
-                          </button>
+                          <Can permission="View Warehouse Stock">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenParStockModal(record)}
+                              title="View Details & Update Baseline Par Stock"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                              Set Par Stock
+                            </button>
+                          </Can>
                         </td>
                       </tr>
                     );

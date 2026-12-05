@@ -7,6 +7,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { CategoryModal } from '@/Components/Modals/CategoryModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
 function getPageNumbers(currentPage, totalPages) {
   if (totalPages <= 7) {
@@ -160,14 +161,16 @@ export default function Categories({ category = [], itemmaster = [] }) {
               Manage hardware classifications and asset categories for catalog definitions.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Add New Category
-          </button>
+          <Can permission="Manage Categories">
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Category
+            </button>
+          </Can>
         </div>
 
         {/* Filter and Search Bar */}
@@ -241,30 +244,34 @@ export default function Categories({ category = [], itemmaster = [] }) {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenView(item)}
-                              title="View Category Details"
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(item)}
-                              title="Edit Category Record"
-                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDelete(item)}
-                              title="Delete Category"
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <Can permission="View Categories">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenView(item)}
+                                title="View Category Details"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </Can>
+                            <Can permission="Manage Categories">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(item)}
+                                title="Edit Category Record"
+                                className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDelete(item)}
+                                title="Delete Category"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </Can>
                           </div>
                         </td>
                       </tr>

@@ -14,6 +14,7 @@ import {
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, usePage } from '@inertiajs/react';
 import { AssetUnitModal } from '@/Components/Modals/AssetUnitModal';
+import Can from '@/Components/Can';
 
 // Filter options without duplicate 'In Use' / 'Deployed' entries
 const STATUS_OPTIONS = [
@@ -320,14 +321,16 @@ export default function AssetUnits({
               Track physical individual hardware units, serial numbers, custody, and deployment lifecycle.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Register New Serialized Asset
-          </button>
+          <Can permission="Manage Asset Units">
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
+            >
+              <Plus className="w-4 h-4" />
+              Register New Serialized Asset
+            </button>
+          </Can>
         </div>
 
         {/* Search, property filter, status filter, and page size bar */}
@@ -462,22 +465,26 @@ export default function AssetUnits({
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenView(asset)}
-                              title="View Asset Details"
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(asset)}
-                              title="Edit Asset Unit"
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
+                            <Can permission="View Asset Units">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenView(asset)}
+                                title="View Asset Details"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </Can>
+                            <Can permission="Manage Asset Units">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(asset)}
+                                title="Edit Asset Unit"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                            </Can>
                           </div>
                         </td>
                       </tr>

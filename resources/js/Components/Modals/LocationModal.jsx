@@ -9,10 +9,10 @@ import {
   Check,
   Search,
 } from 'lucide-react';
-import { useForm, usePage } from '@inertiajs/react';
+import { router, useForm, usePage } from '@inertiajs/react';
 import { toast } from 'sonner';
 
-// Known branch/property prefix codes for automatic location naming
+// Property prefix codes for location names
 const PROPERTY_CODES = {
   'henann palm': 'HPM',
   'henann regency': 'HRB',
@@ -25,7 +25,7 @@ const PROPERTY_CODES = {
 
 const KNOWN_CODES = Object.values(PROPERTY_CODES);
 
-// Resolve a property's short code from its fields or known branch name
+// Resolves a property's short code from its fields or name
 function getPropertyCode(property) {
   if (!property) return '';
   if (property.code || property.abbreviation) {
@@ -41,7 +41,7 @@ function getPropertyCode(property) {
   return matchedKey ? PROPERTY_CODES[matchedKey] : '';
 }
 
-// Swap or apply a branch prefix on the location name without duplicating codes
+// Replaces or applies a property prefix on the location name
 function applyPropertyPrefix(currentName, nextCode, previousCode = '') {
   const codesToStrip = Array.from(
     new Set([previousCode, ...KNOWN_CODES].filter(Boolean))
@@ -65,7 +65,7 @@ function applyPropertyPrefix(currentName, nextCode, previousCode = '') {
   return baseName ? `${nextCode} - ${baseName}` : `${nextCode} - `;
 }
 
-// Searchable dropdown for picking a property or branch
+// Searchable dropdown for selecting a property or branch
 function ScrollablePropertyDropdown({
   value,
   onChange,
@@ -88,7 +88,7 @@ function ScrollablePropertyDropdown({
     return String(p.name ?? '').toLowerCase().includes(q);
   });
 
-  // Close dropdown on outside click or Escape key and focus search box on open
+  // Closes dropdown on outside click or Escape, and focuses search input on open
   useEffect(() => {
     if (!isOpen) return;
 
@@ -233,8 +233,9 @@ export function LocationModal({
   const isEdit = mode === 'edit';
   const isView = mode === 'view';
   const lastCodeRef = useRef('');
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
 
-  // Prefer the prop passed from the parent page, falling back to the logged-in user's property_id
   const resolvedUserPropertyId =
     userPropertyId !== '' && userPropertyId !== null && userPropertyId !== undefined
       ? String(userPropertyId)
@@ -247,7 +248,32 @@ export function LocationModal({
     property_id: '',
   });
 
-  // Auto-select the user's property when creating (or when editing a record without a property)
+  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  // Listens for 403 invalid responses and cleans up toasts on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
+
+  // Initializes form values and default property prefix when modal opens
   useEffect(() => {
     if (!isOpen) return;
     clearErrors();
@@ -269,7 +295,6 @@ export function LocationModal({
         property_id: initialPropId,
       });
     } else {
-      // Auto-select the user's property so it is pre-selected in the dropdown while allowing changes
       const defaultPropertyId = resolvedUserPropertyId;
       const defaultProperty = propertyList.find(
         (p) => String(p.id) === String(defaultPropertyId)
@@ -293,7 +318,7 @@ export function LocationModal({
     }
   };
 
-  // Update property_id and sync the branch prefix in create mode
+  // Updates property and syncs prefix in create mode
   const handlePropertySelect = (nextPropertyId) => {
     handleFieldChange('property_id', nextPropertyId);
 
@@ -309,53 +334,56 @@ export function LocationModal({
     setData('name', nextName);
   };
 
-  // Submit create or update request via Inertia and show Sonner toast feedback
+  // Submits create or update request
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isView || processing) return;
 
     const locationName = data.name.trim();
+    dismissActiveToast();
 
     if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('locations.store'), {
-          preserveScroll: true,
-          onSuccess: () => {
-            reset();
-            onClose();
-            setTimeout(() => resolve({ name: locationName }), 500);
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Adding location...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(createPromise, {
-        loading: 'Adding location...',
-        success: (res) => `Location "${res.name}" successfully created.`,
-        error: 'Failed to create location. Please check the form for errors.',
+      post(route('locations.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          reset();
+          onClose();
+          toast.success(`Location "${locationName}" successfully created.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to create location. Please check the form for errors.', {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
       });
     } else {
       if (!initialData?.id) return;
 
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('locations.update', initialData.id), {
-          preserveScroll: true,
-          onSuccess: () => {
-            onClose();
-            resolve({ name: locationName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Updating location...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(updatePromise, {
-        loading: 'Updating location...',
-        success: (res) => `Location "${res.name}" successfully updated.`,
-        error: 'Failed to update location. Please check the form for errors.',
+      put(route('locations.update', initialData.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          onClose();
+          toast.success(`Location "${locationName}" successfully updated.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to update location. Please check the form for errors.', {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
       });
     }
   };
@@ -366,7 +394,6 @@ export function LocationModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 overflow-y-auto">
       <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-visible my-8 animate-in fade-in zoom-in duration-200">
-        {/* Modal header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <h3 className="font-bold text-slate-800 text-base flex items-center gap-2">
             {isEdit ? (
@@ -389,9 +416,7 @@ export function LocationModal({
           </button>
         </div>
 
-        {/* Modal body */}
         {isView ? (
-          /* Clean, easy-to-scan location details view */
           <div className="p-6 space-y-4 text-sm text-slate-600">
             <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-1">
               <span className="flex items-center gap-1.5 text-[11px] text-slate-400 uppercase font-semibold tracking-wider">
@@ -417,7 +442,7 @@ export function LocationModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
               >
                 Close
               </button>
@@ -429,7 +454,6 @@ export function LocationModal({
               <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
                 Property / Branch
               </label>
-              {/* Dropdown auto-selects the user's property while allowing switching when permitted */}
               <ScrollablePropertyDropdown
                 value={data.property_id}
                 onChange={handlePropertySelect}
@@ -468,7 +492,7 @@ export function LocationModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
               >
                 Cancel
               </button>

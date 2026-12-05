@@ -8,6 +8,7 @@ import {
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head } from '@inertiajs/react';
 import { WarehouseStockInModal } from '@/Components/Modals/WarehouseStockInModal';
+import Can from '@/Components/Can';
 
 const getRawUom = (record) =>
   record?.uom_name || record?.uom || record?.uom_code || 'Unit';
@@ -92,14 +93,16 @@ export default function WarehouseStockIn({
               Record incoming purchase orders and supplier deliveries to replenish central warehouse stock.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsModalOpen(true)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-lg shadow-xs transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            New Warehouse Stock-In
-          </button>
+          <Can permission="Manage Warehouse Stock-In">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm rounded-lg shadow-xs transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Warehouse Stock-In
+            </button>
+          </Can>
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3 justify-between items-stretch sm:items-center shadow-xs">

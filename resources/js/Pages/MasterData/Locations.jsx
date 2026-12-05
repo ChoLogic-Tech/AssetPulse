@@ -8,6 +8,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router, usePage } from '@inertiajs/react';
 import { LocationModal } from '@/Components/Modals/LocationModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
 // Build pagination page numbers with ellipsis for larger lists
 function getPageNumbers(currentPage, totalPages) {
@@ -335,14 +336,16 @@ export default function Locations({ location = [], property = [], serializeasset
               Manage branch-specific storage rooms, zones, and perimeter locations for serialized assets.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Add New Location
-          </button>
+          <Can permission="Manage Locations">
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Location
+            </button>
+          </Can>
         </div>
 
         {/* Search, property filter, page size, and summary counters */}
@@ -460,30 +463,34 @@ export default function Locations({ location = [], property = [], serializeasset
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenView(loc)}
-                              title="View Location Details"
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(loc)}
-                              title="Edit Location Record"
-                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDelete(loc)}
-                              title="Delete Location"
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <Can permission="View Locations">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenView(loc)}
+                                title="View Location Details"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </Can>
+                            <Can permission="Manage Locations">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(loc)}
+                                title="Edit Location Record"
+                                className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDelete(loc)}
+                                title="Delete Location"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </Can>
                           </div>
                         </td>
                       </tr>

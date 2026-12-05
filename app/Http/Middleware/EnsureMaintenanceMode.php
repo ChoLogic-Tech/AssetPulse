@@ -11,6 +11,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureMaintenanceMode
 {
+    private const ALLOWED_ROLE_IDS = [1, 11]; // 1 = Super Admin, 3 = Authorized User
+
+    private const ALLOWED_ROLES = ['Super Admin', 'Authorized User']; // Spatie role names
+
     public function handle(Request $request, Closure $next): Response
     {
         $maintenanceEnabled = filter_var(
@@ -45,22 +49,23 @@ class EnsureMaintenanceMode
         }
 
         return Inertia::render('Maintenance', [
-            'message' => 'Scheduled system maintenance is currently in progress. Only Super Admin and authorized users can sign in right now.',
+            'message' => 'Scheduled system maintenance is currently in progress. Only Super Admin and Authorized User can sign in right now.',
         ])->toResponse($request)->setStatusCode(503);
     }
 
     private function isAuthorizedDuringMaintenance(User $user): bool
     {
-        // Fallback check if a legacy role_id column is present
-        if (isset($user->role_id) && (int) $user->role_id === 1) {
+        // Fallback check for legacy role_id column
+        if (isset($user->role_id) && in_array((int) $user->role_id, self::ALLOWED_ROLE_IDS, true)) {
             return true;
         }
 
-        // Check Spatie role and permission
-        if (method_exists($user, 'hasRole') && $user->hasRole('Super Admin')) {
+        // Spatie role check (matches any role in the array)
+        if (method_exists($user, 'hasRole') && $user->hasRole(self::ALLOWED_ROLES)) {
             return true;
         }
 
+        // Spatie permission check
         if (method_exists($user, 'can') && $user->can('Manage Maintenance Mode')) {
             return true;
         }

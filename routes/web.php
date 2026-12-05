@@ -68,7 +68,7 @@ Route::middleware('guest')->group(function () {
         if ($maintenanceEnabled) {
             $candidate = User::where($fieldType, $loginValue)->first();
 
-            $allowedRoleIds = [1];
+            $allowedRoleIds = [1,11];
             $allowedEmails = array_map(
                 static fn (string $email): string => strtolower(trim($email)),
                 array_filter(explode(',', (string) config('app.maintenance_allowed_emails', '')))
@@ -77,7 +77,7 @@ Route::middleware('guest')->group(function () {
             $isAllowed = $candidate
                 && (
                     (isset($candidate->role_id) && in_array((int) $candidate->role_id, $allowedRoleIds, true))
-                    || (method_exists($candidate, 'hasRole') && $candidate->hasRole('Super Admin'))
+                    || (method_exists($candidate, 'hasRole') && $candidate->hasRole('Super Admin', 'Authorized User'))
                     || (method_exists($candidate, 'can') && $candidate->can('Manage Maintenance Mode'))
                     || (! empty($candidate->email) && in_array(strtolower($candidate->email), $allowedEmails, true))
                 );
@@ -119,8 +119,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Inventory monitor, stock-in, and property transaction routes
     Route::prefix('inventory')->name('inventory.')->group(function () {
         // Warehouse views (renders Inventory/Warehouse/*)
-        Route::get('/warehouse', [WarehouseController::class, 'index'])->name('warehouse');
+        Route::get('/warehouse', [WarehouseController::class, 'index'])
+            ->middleware('permission:View Warehouse Stock')
+            ->name('warehouse');
         Route::get('/warehousestockin', [WarehouseStockInController::class, 'index'])
+            ->middleware('permission:View Warehouse Stock-In')
             ->name('warehousestockin.index');
 
         // Property views (renders Inventory/Property/*)
@@ -160,15 +163,33 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Master data pages
     Route::prefix('master-data')->name('master-data.')->group(function () {
-        Route::get('/itemmaster', [ItemMasterController::class, 'index'])->name('item_masterlist.index');
-        Route::get('/assetunits', [AssetUnitController::class, 'index'])->name('assetunits.index');
-        Route::get('/skus', [SkuController::class, 'index'])->name('skus.index');
-        Route::get('/unitofmeasures', [UomController::class, 'index'])->name('unitofmeasures.index');
-        Route::get('/categories', [CategoryController::class, 'index'])->name('categories.index');
-        Route::get('/brands', [BrandController::class, 'index'])->name('brands.index');
-        Route::get('/models', [ModelController::class, 'index'])->name('models.index');
-        Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
-        Route::get('/locations', [LocationController::class, 'index'])->name('locations.index');
+        Route::get('/itemmaster', [ItemMasterController::class, 'index'])  
+            ->middleware('permission:View Item Masterlist')
+            ->name('item_masterlist.index');
+        Route::get('/assetunits', [AssetUnitController::class, 'index'])
+            ->middleware('permission:View Asset Units')
+            ->name('assetunits.index');
+        Route::get('/skus', [SkuController::class, 'index'])
+            ->middleware('permission:View SKUs')
+            ->name('skus.index');
+        Route::get('/unitofmeasures', [UomController::class, 'index'])
+            ->middleware('permission:View Unit of Measures')
+            ->name('unitofmeasures.index');
+        Route::get('/categories', [CategoryController::class, 'index'])
+            ->middleware('permission:View Categories')
+            ->name('categories.index');
+        Route::get('/brands', [BrandController::class, 'index'])
+            ->middleware('permission:View Brands')
+            ->name('brands.index');
+        Route::get('/models', [ModelController::class, 'index'])
+            ->middleware('permission:View Models')
+            ->name('models.index');
+        Route::get('/suppliers', [SupplierController::class, 'index'])
+            ->middleware('permission:View Vendors & Suppliers')
+            ->name('suppliers.index');
+        Route::get('/locations', [LocationController::class, 'index'])
+            ->middleware('permission:View Locations')
+            ->name('locations.index');
     });
 
     // Audit trail page
@@ -197,7 +218,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         // Toggle APP_MAINTENANCE_MODE (allowed for Super Admin or Manage Maintenance Mode)
         Route::put('/maintenance-mode', [MaintenanceModeController::class, 'update'])
-            ->middleware('role_or_permission:Super Admin|Manage Maintenance Mode')
+            ->middleware('role_or_permission:Super Admin|Staff|Manage Maintenance Mode')
             ->name('maintenance-mode.update');
     });
 
@@ -213,25 +234,40 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Warehouse parstock update action
     Route::prefix('warehouseparstocks')->name('warehouseparstocks.')->group(function () {
-        Route::put('/{mainInventoryId}', [WarehouseController::class, 'updateParstock'])->name('update');
+        Route::put('/{mainInventoryId}', [WarehouseController::class, 'updateParstock'])
+            ->middleware('permission:Manage Warehouse Parstock')
+            ->name('update');
     });
 
     // Warehouse stock-in CRUD actions
     Route::prefix('warehousestockins')->name('warehousestockins.')->group(function () {
-        Route::post('/', [WarehouseStockInController::class, 'store'])->name('store');
-        Route::put('/{warehousestockin}', [WarehouseStockInController::class, 'update'])->name('update');
-        Route::delete('/{warehousestockin}', [WarehouseStockInController::class, 'destroy'])->name('destroy');
+        Route::post('/', [WarehouseStockInController::class, 'store'])
+            ->middleware('permission:Manage Warehouse Stock-In')
+            ->name('store');
+        Route::put('/{warehousestockin}', [WarehouseStockInController::class, 'update'])
+            ->middleware('permission:Manage Warehouse Stock-In')
+            ->name('update');
+        Route::delete('/{warehousestockin}', [WarehouseStockInController::class, 'destroy'])
+            ->middleware('permission:Manage Warehouse Stock-In')
+            ->name('destroy');
     });
 
     // Property parstock update action
     Route::put('/propertyparstocks/{propertyInventoryId}', [PropertyInventoryController::class, 'updateParstock'])
-        ->name('propertyparstocks.update');
+            ->middleware('permission:Manage Property Parstock')
+            ->name('propertyparstocks.update');
 
     // Property stock-in CRUD actions
     Route::prefix('propertystockins')->name('propertystockins.')->group(function () {
-        Route::post('/', [PropertyStockInController::class, 'store'])->name('store');
-        Route::put('/{propertystockin}', [PropertyStockInController::class, 'update'])->name('update');
-        Route::delete('/{propertystockin}', [PropertyStockInController::class, 'destroy'])->name('destroy');
+        Route::post('/', [PropertyStockInController::class, 'store'])
+            ->middleware('permission:Manage Property Stock-In')
+            ->name('store');
+        Route::put('/{propertystockin}', [PropertyStockInController::class, 'update'])
+            ->middleware('permission:Manage Property Stock-In')
+            ->name('update');
+        Route::delete('/{propertystockin}', [PropertyStockInController::class, 'destroy'])
+            ->middleware('permission:Manage Property Stock-In')
+            ->name('destroy');
     });
 
     // Users CRUD actions
@@ -290,67 +326,123 @@ Route::middleware(['auth', 'verified'])->group(function () {
             ->name('destroy');
     });
 
+    // Item masterlist CRUD actions
+    Route::prefix('itemmaster')->name('itemmaster.')->group(function () {
+        Route::post('/', [ItemMasterController::class, 'store'])
+            ->middleware('permission:Manage Item Masterlist')
+            ->name('store');
+        Route::put('/{itemmaster}', [ItemMasterController::class, 'update'])
+            ->middleware('permission:Manage Item Masterlist')
+            ->name('update');
+        Route::delete('/{itemmaster}', [ItemMasterController::class, 'destroy'])
+            ->middleware('permission:Manage Item Masterlist')
+            ->name('destroy');
+    });
+
     // Serialized asset units CRUD actions
     Route::prefix('assetunits')->name('assetunits.')->group(function () {
-        Route::get('/', [AssetUnitController::class, 'index'])->name('index');
-        Route::post('/', [AssetUnitController::class, 'store'])->name('store');
-        Route::put('/{assetunit}', [AssetUnitController::class, 'update'])->name('update');
-        Route::delete('/{assetunit}', [AssetUnitController::class, 'destroy'])->name('destroy');
+        Route::get('/', [AssetUnitController::class, 'index'])
+            ->middleware('permission:Manage Asset Units')
+            ->name('index');
+        Route::post('/', [AssetUnitController::class, 'store'])
+            ->middleware('permission:Manage Asset Units')
+            ->name('store');
+        Route::put('/{assetunit}', [AssetUnitController::class, 'update'])
+            ->middleware('permission:Manage Asset Units')
+            ->name('update');
+        Route::delete('/{assetunit}', [AssetUnitController::class, 'destroy'])
+            ->middleware('permission:Manage Asset Units')
+            ->name('destroy');
     });
 
     // SKU CRUD actions
     Route::prefix('skus')->name('skus.')->group(function () {
-        Route::post('/', [SkuController::class, 'store'])->name('store');
-        Route::put('/{sku}', [SkuController::class, 'update'])->name('update');
-        Route::delete('/{sku}', [SkuController::class, 'destroy'])->name('destroy');
+        Route::post('/', [SkuController::class, 'store'])
+            ->middleware('permission:Manage SKUs')
+            ->name('store');
+        Route::put('/{sku}', [SkuController::class, 'update'])
+            ->middleware('permission:Manage SKUs')
+            ->name('update');
+        Route::delete('/{sku}', [SkuController::class, 'destroy'])
+            ->middleware('permission:Manage SKUs')
+            ->name('destroy');
     });
 
     // Unit of measure CRUD actions
     Route::prefix('unitofmeasures')->name('unitofmeasures.')->group(function () {
-        Route::post('/', [UomController::class, 'store'])->name('store');
-        Route::put('/{unitofmeasure}', [UomController::class, 'update'])->name('update');
-        Route::delete('/{unitofmeasure}', [UomController::class, 'destroy'])->name('destroy');
+        Route::post('/', [UomController::class, 'store'])
+            ->middleware('permission:Manage Unit of Measures')
+            ->name('store');
+        Route::put('/{unitofmeasure}', [UomController::class, 'update'])
+            ->middleware('permission:Manage Unit of Measures')
+            ->name('update');
+        Route::delete('/{unitofmeasure}', [UomController::class, 'destroy'])
+            ->middleware('permission:Manage Unit of Measures')
+            ->name('destroy');
     });
 
     // Categories CRUD actions
     Route::prefix('categories')->name('categories.')->group(function () {
-        Route::post('/', [CategoryController::class, 'store'])->name('store');
-        Route::put('/{category}', [CategoryController::class, 'update'])->name('update');
-        Route::delete('/{category}', [CategoryController::class, 'destroy'])->name('destroy');
+        Route::post('/', [CategoryController::class, 'store'])
+            ->middleware('permission:Manage Categories')
+            ->name('store');
+        Route::put('/{category}', [CategoryController::class, 'update'])
+            ->middleware('permission:Manage Categories')
+            ->name('update');
+        Route::delete('/{category}', [CategoryController::class, 'destroy'])
+            ->middleware('permission:Manage Categories')
+            ->name('destroy');
     });
 
     // Brands CRUD actions
     Route::prefix('brands')->name('brands.')->group(function () {
-        Route::post('/', [BrandController::class, 'store'])->name('store');
-        Route::put('/{brand}', [BrandController::class, 'update'])->name('update');
-        Route::delete('/{brand}', [BrandController::class, 'destroy'])->name('destroy');
+        Route::post('/', [BrandController::class, 'store'])
+            ->middleware('permission:Manage Brands')
+            ->name('store');
+        Route::put('/{brand}', [BrandController::class, 'update'])
+            ->middleware('permission:Manage Brands')
+            ->name('update');
+        Route::delete('/{brand}', [BrandController::class, 'destroy'])
+            ->middleware('permission:Manage Brands')
+            ->name('destroy');
     });
 
     // Models CRUD actions
     Route::prefix('models')->name('models.')->group(function () {
-        Route::post('/', [ModelController::class, 'store'])->name('store');
-        Route::put('/{model}', [ModelController::class, 'update'])->name('update');
-        Route::delete('/{model}', [ModelController::class, 'destroy'])->name('destroy');
+        Route::post('/', [ModelController::class, 'store'])
+            ->middleware('permission:Manage Models')
+            ->name('store');
+        Route::put('/{model}', [ModelController::class, 'update'])
+            ->middleware('permission:Manage Models')
+            ->name('update');
+        Route::delete('/{model}', [ModelController::class, 'destroy'])
+            ->middleware('permission:Manage Models')
+            ->name('destroy');
     });
 
     // Suppliers CRUD actions
     Route::prefix('suppliers')->name('suppliers.')->group(function () {
-        Route::post('/', [SupplierController::class, 'store'])->name('store');
-        Route::put('/{supplier}', [SupplierController::class, 'update'])->name('update');
-        Route::delete('/{supplier}', [SupplierController::class, 'destroy'])->name('destroy');
+        Route::post('/', [SupplierController::class, 'store'])
+            ->middleware('permission:Manage Suppliers')
+            ->name('store');
+        Route::put('/{supplier}', [SupplierController::class, 'update'])
+            ->middleware('permission:Manage Suppliers')
+            ->name('update');
+        Route::delete('/{supplier}', [SupplierController::class, 'destroy'])
+            ->middleware('permission:Manage Suppliers')
+            ->name('destroy');
     });
 
     // Locations CRUD actions
     Route::prefix('locations')->name('locations.')->group(function () {
-        Route::post('/', [LocationController::class, 'store'])->name('store');
-        Route::put('/{location}', [LocationController::class, 'update'])->name('update');
-        Route::delete('/{location}', [LocationController::class, 'destroy'])->name('destroy');
-    });
-
-    // Item masterlist CRUD actions
-    Route::prefix('itemmaster')->name('itemmaster.')->group(function () {
-        Route::post('/', [ItemMasterController::class, 'store'])->name('store');
-        Route::put('/{itemmaster}', [ItemMasterController::class, 'update'])->name('update');
-        Route::delete('/{itemmaster}', [ItemMasterController::class, 'destroy'])->name('destroy');
+        Route::post('/', [LocationController::class, 'store'])
+            ->middleware('permission:Manage Locations')
+            ->name('store');
+        Route::put('/{location}', [LocationController::class, 'update'])
+            ->middleware('permission:Manage Locations')
+            ->name('update');
+        Route::delete('/{location}', [LocationController::class, 'destroy'])
+            ->middleware('permission:Manage Locations')
+            ->name('destroy');
     });
 });

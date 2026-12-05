@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
 
 const inputClass = (hasError) =>
@@ -10,6 +10,7 @@ const inputClass = (hasError) =>
       : 'border-slate-200 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600'
   }`;
 
+// Extracts the first validation error string from Inertia errors
 function getFirstErrorMessage(err, fallback) {
   if (!err || typeof err !== 'object') return fallback;
   const firstKey = Object.keys(err)[0];
@@ -24,12 +25,41 @@ export function UnitOfMeasuresModal({
   mode = 'create',
   initialData = null,
 }) {
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
+
   const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
     code: '',
     name: '',
     description: '',
   });
 
+  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  // Listens for 403 invalid responses and cleans up toasts on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
+
+  // Hydrates or resets form fields when modal opens
   useEffect(() => {
     if (!isOpen) return;
 
@@ -60,60 +90,68 @@ export function UnitOfMeasuresModal({
     }
   };
 
+  // Submits create or update request
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isViewOnly || processing) return;
 
     const submittedName = data.name.trim();
+    dismissActiveToast();
 
     if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('unitofmeasures.store'), {
-          preserveScroll: true,
-          onSuccess: () => {
-            reset();
-            onClose();
-            resolve({ name: submittedName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Adding unit of measure...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(createPromise, {
-        loading: 'Adding unit of measure...',
-        success: (res) => `Unit of measure "${res.name}" successfully created.`,
-        error: (err) =>
-          getFirstErrorMessage(
-            err,
-            'Failed to create unit of measure. Please check the form for errors.'
-          ),
+      post(route('unitofmeasures.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          reset();
+          onClose();
+          toast.success(`Unit of measure "${submittedName}" successfully created.`, {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
+        onError: (err) => {
+          if (!isMountedRef.current) return;
+          toast.error(
+            getFirstErrorMessage(
+              err,
+              'Failed to create unit of measure. Please check the form for errors.'
+            ),
+            { id: toastId }
+          );
+          activeToastIdRef.current = null;
+        },
       });
     } else {
       if (!initialData?.id) return;
 
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('unitofmeasures.update', initialData.id), {
-          preserveScroll: true,
-          onSuccess: () => {
-            onClose();
-            resolve({ name: submittedName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Updating unit of measure...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(updatePromise, {
-        loading: 'Updating unit of measure...',
-        success: (res) => `Unit of measure "${res.name}" successfully updated.`,
-        error: (err) =>
-          getFirstErrorMessage(
-            err,
-            'Failed to update unit of measure. Please check the form for errors.'
-          ),
+      put(route('unitofmeasures.update', initialData.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          onClose();
+          toast.success(`Unit of measure "${submittedName}" successfully updated.`, {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
+        onError: (err) => {
+          if (!isMountedRef.current) return;
+          toast.error(
+            getFirstErrorMessage(
+              err,
+              'Failed to update unit of measure. Please check the form for errors.'
+            ),
+            { id: toastId }
+          );
+          activeToastIdRef.current = null;
+        },
       });
     }
   };
@@ -121,7 +159,6 @@ export function UnitOfMeasuresModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
-        {/* Modal Header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
           <h3 className="font-semibold text-slate-800">
             {mode === 'create' && 'Add New Unit of Measure'}
@@ -137,7 +174,6 @@ export function UnitOfMeasuresModal({
           </button>
         </div>
 
-        {/* Modal Form Body */}
         <form className="p-6 space-y-4" onSubmit={handleSubmit} noValidate>
           <div>
             <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
@@ -195,12 +231,11 @@ export function UnitOfMeasuresModal({
             )}
           </div>
 
-          {/* Form Actions */}
           <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {isViewOnly ? 'Close' : 'Cancel'}
             </button>

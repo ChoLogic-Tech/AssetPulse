@@ -1,13 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
 
+// Formats Philippine mobile (+639 / 09) and landline (+63 / 02 / 036) numbers
 function formatPhoneOrLandline(value = '') {
-  // Keep only digits and a leading '+'
   const cleaned = String(value).replace(/(?!^\+)[^\d]/g, '');
 
-  // Mobile with +639 -> +639 2130 18712
   if (cleaned.startsWith('+639')) {
     const digits = cleaned.slice(4, 13);
     return ['+639', digits.slice(0, 4), digits.slice(4, 9)]
@@ -15,7 +14,6 @@ function formatPhoneOrLandline(value = '') {
       .join(' ');
   }
 
-  // International landline with +63 -> +63 2 XXXX XXXX or +63 36 XXX XXXX
   if (cleaned.startsWith('+63')) {
     const digits = cleaned.slice(3, 13);
     if (digits.startsWith('2')) {
@@ -28,7 +26,6 @@ function formatPhoneOrLandline(value = '') {
       .join(' ');
   }
 
-  // Local mobile 09XX XXX XXXX
   if (cleaned.startsWith('09')) {
     const digits = cleaned.slice(0, 11);
     return [digits.slice(0, 4), digits.slice(4, 7), digits.slice(7, 11)]
@@ -36,7 +33,6 @@ function formatPhoneOrLandline(value = '') {
       .join(' ');
   }
 
-  // Local landline 02 XXXX XXXX or 036 XXX XXXX
   if (cleaned.startsWith('0')) {
     const digits = cleaned.slice(0, 10);
     if (digits.startsWith('02')) {
@@ -65,6 +61,9 @@ export function SupplierModal({
   mode = 'create',
   initialData = null,
 }) {
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
+
   const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
     name: '',
     contact_person: '',
@@ -73,6 +72,32 @@ export function SupplierModal({
     address: '',
   });
 
+  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  // Listens for 403 invalid responses and cleans up toasts on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
+
+  // Hydrates or resets form fields when modal opens
   useEffect(() => {
     if (!isOpen) return;
 
@@ -97,7 +122,6 @@ export function SupplierModal({
   if (!isOpen) return null;
 
   const isViewOnly = mode === 'view';
-  const isEdit = mode === 'edit';
 
   const handleFieldChange = (field, value) => {
     setData(field, value);
@@ -106,52 +130,57 @@ export function SupplierModal({
     }
   };
 
+  // Submits create or update request
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isViewOnly || processing) return;
 
     const submittedName = data.name.trim();
+    dismissActiveToast();
 
     if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('suppliers.store'), {
-          preserveScroll: true,
-          onSuccess: () => {
-            reset();
-            onClose();
-            resolve({ name: submittedName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Adding supplier...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(createPromise, {
-        loading: 'Adding supplier...',
-        success: (res) => `Supplier "${res.name}" successfully created.`,
-        error: (err) => err?.name || 'Failed to create supplier. Please check the form for errors.',
+      post(route('suppliers.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          reset();
+          onClose();
+          toast.success(`Supplier "${submittedName}" successfully created.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: (err) => {
+          if (!isMountedRef.current) return;
+          toast.error(
+            err?.name || 'Failed to create supplier. Please check the form for errors.',
+            { id: toastId }
+          );
+          activeToastIdRef.current = null;
+        },
       });
     } else {
       if (!initialData?.id) return;
 
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('suppliers.update', initialData.id), {
-          preserveScroll: true,
-          onSuccess: () => {
-            onClose();
-            resolve({ name: submittedName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Updating supplier...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(updatePromise, {
-        loading: 'Updating supplier...',
-        success: (res) => `Supplier "${res.name}" successfully updated.`,
-        error: 'Failed to update supplier. Please check the form for errors.',
+      put(route('suppliers.update', initialData.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          onClose();
+          toast.success(`Supplier "${submittedName}" successfully updated.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to update supplier. Please check the form for errors.', {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
       });
     }
   };
@@ -159,7 +188,6 @@ export function SupplierModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-xl overflow-hidden">
-        {/* Modal Header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
           <h3 className="font-semibold text-slate-800">
             {mode === 'create' && 'Add New Vendor/Supplier'}
@@ -175,7 +203,6 @@ export function SupplierModal({
           </button>
         </div>
 
-        {/* Modal Form Body */}
         <form className="p-6 space-y-4" onSubmit={handleSubmit} noValidate>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -267,12 +294,11 @@ export function SupplierModal({
             {errors.address && <p className="mt-1 text-xs text-red-600">{errors.address}</p>}
           </div>
 
-          {/* Form Actions */}
           <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {isViewOnly ? 'Close' : 'Cancel'}
             </button>

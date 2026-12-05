@@ -8,6 +8,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { SupplierModal } from '@/Components/Modals/SupplierModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
 // Build pagination page numbers with ellipsis for larger lists
 function getPageNumbers(currentPage, totalPages) {
@@ -203,6 +204,7 @@ export default function Supplier({ suppliers = [], itemmaster = [] }) {
               Manage hardware providers, procurement partners, and supplier contact directory.
             </p>
           </div>
+          <Can permission="Manage Supplier">
           <button
             type="button"
             onClick={handleOpenCreate}
@@ -211,6 +213,7 @@ export default function Supplier({ suppliers = [], itemmaster = [] }) {
             <Plus className="w-4 h-4" />
             Add New Vendor/Supplier
           </button>
+          </Can>
         </div>
 
         {/* Filter, pagination size, and overall count bar */}
@@ -307,30 +310,34 @@ export default function Supplier({ suppliers = [], itemmaster = [] }) {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenView(supplier)}
-                              title="View Vendor Details"
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition cursor-pointer"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(supplier)}
-                              title="Edit Vendor Record"
-                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition cursor-pointer"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDelete(supplier)}
-                              title="Delete Vendor"
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <Can permission="View Vendors & Suppliers">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenView(supplier)}
+                                title="View Vendor Details"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition cursor-pointer"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </Can>
+                            <Can permission="Manage Supplier">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(supplier)}
+                                title="Edit Vendor Record"
+                                className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition cursor-pointer"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDelete(supplier)}
+                                title="Delete Vendor"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </Can>
                           </div>
                         </td>
                       </tr>

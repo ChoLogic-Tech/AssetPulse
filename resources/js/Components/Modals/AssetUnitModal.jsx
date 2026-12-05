@@ -12,7 +12,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
 
 // Base status choices without duplicating 'Deployed' and 'In Use'
@@ -27,7 +27,7 @@ const BASE_STATUS_OPTIONS = [
   'Decommissioned',
 ];
 
-// Visual badge and indicator dot styles keyed by status label
+// Badge and dot colors keyed by status label
 const STATUS_STYLES = {
   'In Warehouse': {
     badge: 'bg-sky-50 text-sky-700 border-sky-200',
@@ -76,7 +76,7 @@ const DEFAULT_STATUS_STYLE = {
   dot: 'bg-slate-400',
 };
 
-// Extract the raw stored status string from an asset unit record
+// Extracts the stored status string from an asset unit record
 function resolveUnitStatus(record) {
   if (!record || typeof record !== 'object') return 'Available';
 
@@ -97,9 +97,7 @@ function resolveUnitStatus(record) {
   return trimmed === 'In Use' ? 'Deployed' : trimmed;
 }
 
-// Compute the operational label based on status, property, and room assignment:
-// - In Property with no location_id -> "In Property (Available)"
-// - In Property with a location_id (or Deployed) -> "In Property (In Use)"
+// Computes operational label from status, property, and room assignment
 function getOperationalStatusLabel({ status, propertyId, locationId }) {
   const cleanStatus = String(status || 'Available').trim();
   const hasProperty = propertyId !== '' && propertyId !== null && propertyId !== undefined;
@@ -116,7 +114,7 @@ function getOperationalStatusLabel({ status, propertyId, locationId }) {
   return cleanStatus;
 }
 
-// Match badge styling even when a combined label like "In Property (Available)" is passed
+// Matches badge style for combined labels like "In Property (Available)"
 function getStatusStyle(status) {
   if (STATUS_STYLES[status]) {
     return STATUS_STYLES[status];
@@ -139,7 +137,7 @@ function getStatusStyle(status) {
   return DEFAULT_STATUS_STYLE;
 }
 
-// Pick a clear text color for the "Current state" summary line (green for Available)
+// Returns text color class for the "Current state" preview
 function getCurrentStateTextClass(label) {
   const normalized = String(label || '').toLowerCase();
 
@@ -177,7 +175,7 @@ const DEFAULT_VALUES = {
   status: 'Available',
 };
 
-// Resolve SKU code from item fields or the skus lookup array
+// Resolves SKU code from item fields or the SKU list
 function getItemSku(item, skuList = []) {
   if (!item || typeof item !== 'object') return null;
   if (typeof item.sku === 'string' && item.sku.trim()) return item.sku.trim();
@@ -203,7 +201,7 @@ function getItemSku(item, skuList = []) {
   return null;
 }
 
-// Searchable dropdown supporting optional status dots and secondary labels
+// Searchable dropdown with optional status dot and sub-label
 function ScrollableDropdown({
   value,
   onChange,
@@ -240,6 +238,7 @@ function ScrollableDropdown({
     return label.includes(q) || subLabel.includes(q);
   });
 
+  // Closes dropdown on outside click or Escape, and focuses search input on open
   useEffect(() => {
     if (!isOpen) return;
 
@@ -428,10 +427,38 @@ export function AssetUnitModal({
   const isViewOnly = mode === 'view';
   const isEdit = mode === 'edit';
 
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
+
   const { data, setData, post, put, processing, errors, clearErrors } =
     useForm(DEFAULT_VALUES);
 
-  // Hydrate form fields when opening create, edit, or view mode
+  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  // Listens for 403 invalid responses and cleans up toasts on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
+
+  // Populates form fields when modal opens
   useEffect(() => {
     if (!isOpen) return;
     clearErrors();
@@ -458,7 +485,7 @@ export function AssetUnitModal({
   const locationList = Array.isArray(locations) ? locations : [];
   const supplierList = Array.isArray(suppliers) ? suppliers : [];
 
-  // Ensure the record's current status is always present in the dropdown options
+  // Includes current record status in dropdown options
   const currentRecordStatus = resolveUnitStatus(initialData);
   const mergedStatuses = Array.from(
     new Set([
@@ -468,12 +495,11 @@ export function AssetUnitModal({
   );
   const statusOptions = mergedStatuses.map((st) => ({ id: st, name: st }));
 
-  // Filter storage rooms to the selected property when a property is chosen
+  // Filters rooms by selected property
   const availableLocations = data.property_id
     ? locationList.filter((loc) => String(loc.property_id) === String(data.property_id))
     : locationList;
 
-  // Live operational summary showing whether a property unit is available or in use by room
   const liveOperationalStatus = getOperationalStatusLabel({
     status: data.status,
     propertyId: data.property_id,
@@ -487,7 +513,7 @@ export function AssetUnitModal({
     }
   };
 
-  // Clear location_id if it does not belong to the newly chosen property
+  // Clears selected room if it does not belong to the chosen property
   const handlePropertyChange = (nextPropertyId) => {
     const stillValidLocation =
       !nextPropertyId ||
@@ -507,59 +533,62 @@ export function AssetUnitModal({
     if (errors.location_id) clearErrors('location_id');
   };
 
-  // Submit create or update request via Inertia and surface status via Sonner toast
+  // Submits create or update request
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isViewOnly || processing) return;
 
     const serialLabel = data.serial_number.trim() || 'Asset unit';
+    dismissActiveToast();
 
     if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('assetunits.store'), {
-          preserveScroll: true,
-          onSuccess: () => {
-            setData({ ...DEFAULT_VALUES });
-            onClose();
-            resolve({ serial: serialLabel });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Registering asset unit...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(createPromise, {
-        loading: 'Registering asset unit...',
-        success: (res) => `Asset unit "${res.serial}" successfully registered.`,
-        error: 'Failed to register asset unit. Please check the form for errors.',
+      post(route('assetunits.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          setData({ ...DEFAULT_VALUES });
+          onClose();
+          toast.success(`Asset unit "${serialLabel}" successfully registered.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to register asset unit. Please check the form for errors.', {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
       });
     } else {
       const recordId = initialData?.id ?? initialData?.asset_id;
       if (!recordId) return;
 
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('assetunits.update', recordId), {
-          preserveScroll: true,
-          onSuccess: () => {
-            onClose();
-            resolve({ serial: serialLabel });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Updating asset unit...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(updatePromise, {
-        loading: 'Updating asset unit...',
-        success: (res) => `Asset unit "${res.serial}" successfully updated.`,
-        error: 'Failed to update asset unit. Please check the form for errors.',
+      put(route('assetunits.update', recordId), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          onClose();
+          toast.success(`Asset unit "${serialLabel}" successfully updated.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to update asset unit. Please check the form for errors.', {
+            id: toastId,
+          });
+          activeToastIdRef.current = null;
+        },
       });
     }
   };
 
-  // Derived read-only view fields
+  // Read-only display values
   const rawViewStatus = resolveUnitStatus(initialData);
   const viewOperationalStatus = getOperationalStatusLabel({
     status: rawViewStatus,
@@ -598,7 +627,6 @@ export function AssetUnitModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-xl overflow-visible">
-        {/* Modal header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 rounded-t-xl flex items-center justify-between">
           <h3 className="font-semibold text-slate-800 flex items-center gap-2">
             <Cpu className="w-5 h-5 text-indigo-600" />
@@ -616,9 +644,7 @@ export function AssetUnitModal({
         </div>
 
         {isViewOnly ? (
-          /* Clean, easy-to-scan specification view */
           <div className="p-6 space-y-4 text-sm text-slate-600">
-            {/* Serial number & live operational status summary */}
             <div className="bg-slate-50/90 p-4 rounded-xl border border-slate-200/80 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <span className="block text-[11px] text-slate-400 uppercase font-semibold tracking-wider">
@@ -636,7 +662,6 @@ export function AssetUnitModal({
               </span>
             </div>
 
-            {/* Catalog item & SKU badge */}
             <div className="p-3.5 rounded-xl border border-slate-200/70 bg-white space-y-1.5">
               <span className="block text-[11px] text-slate-400 uppercase font-semibold tracking-wider">
                 Catalog Item
@@ -652,7 +677,6 @@ export function AssetUnitModal({
               </div>
             </div>
 
-            {/* Custody and tracking metadata cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="p-3 rounded-xl border border-slate-200/70 bg-white">
                 <span className="flex items-center gap-1.5 text-[11px] text-slate-400 uppercase font-semibold tracking-wider mb-1">
@@ -702,7 +726,6 @@ export function AssetUnitModal({
             </div>
           </div>
         ) : (
-          /* Create / Edit form */
           <form onSubmit={handleSubmit} className="p-6 space-y-4 text-sm" noValidate>
             <div>
               <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
@@ -757,7 +780,6 @@ export function AssetUnitModal({
                   searchPlaceholder="Filter status..."
                   hasError={Boolean(errors.status)}
                 />
-                {/* Color-code current state text so Available stands out clearly in green */}
                 <p className="text-[11px] text-slate-500 mt-1">
                   Current state:{' '}
                   <span className={getCurrentStateTextClass(liveOperationalStatus)}>
@@ -827,7 +849,7 @@ export function AssetUnitModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
               >
                 Cancel
               </button>

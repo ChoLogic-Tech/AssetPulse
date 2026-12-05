@@ -27,8 +27,8 @@ const SIDEBAR_MENUS = [
                 icon: Warehouse,
                 submenu: true,
                 submenuItems: [
-                    { title: "Central Stock Monitor", icon: Eye, href: "/inventory/warehouse" },
-                    { title: "Warehouse Stock In", icon: Plus, href: "/inventory/warehousestockin" }
+                    { title: "Central Stock Monitor", icon: Eye, href: "/inventory/warehouse", permission: "View Warehouse Stock" },
+                    { title: "Warehouse Stock In", icon: Plus, href: "/inventory/warehousestockin", permission: "View Warehouse Stock-In" }
                 ]
             },
             {
@@ -36,8 +36,8 @@ const SIDEBAR_MENUS = [
                 icon: BuildingComplex,
                 submenu: true,
                 submenuItems: [
-                    { title: "Property Stock Monitor", icon: Eye, href: "/inventory/propertyinventory" },
-                    { title: "Property Stock In", icon: Plus, href: "/inventory/propertystockin" }
+                    { title: "Property Stock Monitor", icon: Eye, href: "/inventory/propertyinventory", permission: "View Property Stock" },
+                    { title: "Property Stock In", icon: Plus, href: "/inventory/propertystockin", permission: "View Property Stock-In" }
                 ]
             },
             {
@@ -73,15 +73,15 @@ const SIDEBAR_MENUS = [
         icon: Database,
         submenu: true,
         submenuItems: [
-            { title: "Item Masterlists", icon: ListCheck, href: "/master-data/itemmaster" },
-            { title: "Asset Units", icon: ShelvingUnit, href: "/master-data/assetunits" },
-            { title: "SKUs", icon: Barcode, href: "/master-data/skus" },
-            { title: "Unit of Measures", icon: Tags, href: "/master-data/unitofmeasures" },
-            { title: "Categories", icon: Layers, href: "/master-data/categories" },
-            { title: "Brands", icon: Tag, href: "/master-data/brands" },
-            { title: "Models", icon: Component, href: "/master-data/models" },
-            { title: "Vendors & Suppliers", icon: Truck, href: "/master-data/suppliers" },
-            { title: "Locations", icon: MapPin, href: "/master-data/locations" }
+            { title: "Item Masterlists", icon: ListCheck, href: "/master-data/itemmaster", permission: "View Item Masterlist" },
+            { title: "Asset Units", icon: ShelvingUnit, href: "/master-data/assetunits", permission: "View Asset Units" },
+            { title: "SKUs", icon: Barcode, href: "/master-data/skus", permission: "View SKUs" },
+            { title: "Unit of Measures", icon: Tags, href: "/master-data/unitofmeasures", permission: "View Unit of Measures" },
+            { title: "Categories", icon: Layers, href: "/master-data/categories", permission: "View Categories" },
+            { title: "Brands", icon: Tag, href: "/master-data/brands", permission: "View Brands" },
+            { title: "Models", icon: Component, href: "/master-data/models", permission: "View Models" },
+            { title: "Vendors & Suppliers", icon: Truck, href: "/master-data/suppliers", permission: "View Vendors & Suppliers" },
+            { title: "Locations", icon: MapPin, href: "/master-data/locations", permission: "View Locations" }
         ]
     },
     {

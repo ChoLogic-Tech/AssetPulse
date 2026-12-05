@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
 
 const inputClass = (hasError) =>
@@ -16,11 +16,40 @@ export function SkuModal({
   mode = 'create',
   initialData = null,
 }) {
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
+
   const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
     sku_code: '',
     descriptions: '',
   });
 
+  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  // Listens for 403 invalid responses and cleans up toasts on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
+
+  // Hydrates or resets form fields when modal opens
   useEffect(() => {
     if (!isOpen) return;
 
@@ -40,7 +69,6 @@ export function SkuModal({
   if (!isOpen) return null;
 
   const isViewOnly = mode === 'view';
-  const isEdit = mode === 'edit';
 
   const handleFieldChange = (field, value) => {
     setData(field, value);
@@ -49,52 +77,58 @@ export function SkuModal({
     }
   };
 
+  // Submits create or update request
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isViewOnly || processing) return;
 
     const submittedCode = data.sku_code.trim();
+    dismissActiveToast();
 
     if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('skus.store'), {
-          preserveScroll: true,
-          onSuccess: () => {
-            reset();
-            onClose();
-            resolve({ sku_code: submittedCode });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Adding SKU...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(createPromise, {
-        loading: 'Adding SKU...',
-        success: (res) => `SKU "${res.sku_code}" successfully created.`,
-        error: (err) => err?.sku_code || 'Failed to create SKU. Please check the form for errors.',
+      post(route('skus.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          reset();
+          onClose();
+          toast.success(`SKU "${submittedCode}" successfully created.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: (err) => {
+          if (!isMountedRef.current) return;
+          toast.error(
+            err?.sku_code || 'Failed to create SKU. Please check the form for errors.',
+            { id: toastId }
+          );
+          activeToastIdRef.current = null;
+        },
       });
     } else {
       if (!initialData?.id) return;
 
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('skus.update', initialData.id), {
-          preserveScroll: true,
-          onSuccess: () => {
-            onClose();
-            resolve({ sku_code: submittedCode });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Updating SKU...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(updatePromise, {
-        loading: 'Updating SKU...',
-        success: (res) => `SKU "${res.sku_code}" successfully updated.`,
-        error: (err) => err?.sku_code || 'Failed to update SKU. Please check the form for errors.',
+      put(route('skus.update', initialData.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          onClose();
+          toast.success(`SKU "${submittedCode}" successfully updated.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: (err) => {
+          if (!isMountedRef.current) return;
+          toast.error(
+            err?.sku_code || 'Failed to update SKU. Please check the form for errors.',
+            { id: toastId }
+          );
+          activeToastIdRef.current = null;
+        },
       });
     }
   };
@@ -102,7 +136,6 @@ export function SkuModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
-        {/* Modal Header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
           <h3 className="font-semibold text-slate-800">
             {mode === 'create' && 'Add New SKU'}
@@ -118,7 +151,6 @@ export function SkuModal({
           </button>
         </div>
 
-        {/* Modal Form Body */}
         <form className="p-6 space-y-4" onSubmit={handleSubmit} noValidate>
           <div>
             <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
@@ -163,12 +195,11 @@ export function SkuModal({
             )}
           </div>
 
-          {/* Form Actions */}
           <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition disabled:opacity-50 inline-flex items-center gap-1.5"
+              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {isViewOnly ? 'Close' : 'Cancel'}
             </button>

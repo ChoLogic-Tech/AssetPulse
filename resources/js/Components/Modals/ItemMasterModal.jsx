@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, ChevronDown, Search } from 'lucide-react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
 
 function ScrollableDropdown({
@@ -186,6 +186,8 @@ export function ItemMasterModal({
   const isEdit = mode === 'edit';
 
   const textareaRef = useRef(null);
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
 
   const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
     sku_id: '',
@@ -196,6 +198,29 @@ export function ItemMasterModal({
     model_id: '',
     description: '',
   });
+
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
 
   const adjustHeight = () => {
     const textarea = textareaRef.current;
@@ -249,47 +274,46 @@ export function ItemMasterModal({
     if (isViewOnly || processing) return;
 
     const itemName = data.item_name.trim();
+    dismissActiveToast();
 
     if (mode === 'create') {
-      const createPromise = new Promise((resolve, reject) => {
-        post(route('itemmaster.store'), {
-          preserveScroll: true,
-          onSuccess: () => {
-            reset();
-            onClose();
-            resolve({ name: itemName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Adding item...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(createPromise, {
-        loading: 'Adding item...',
-        success: (res) => `Item "${res.name}" successfully created.`,
-        error: 'Failed to create item. Please check the form for errors.',
+      post(route('itemmaster.store'), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          reset();
+          onClose();
+          toast.success(`Item "${itemName}" successfully created.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to create item. Please check the form for errors.', { id: toastId });
+          activeToastIdRef.current = null;
+        },
       });
     } else {
       if (!initialData?.id) return;
 
-      const updatePromise = new Promise((resolve, reject) => {
-        put(route('itemmaster.update', initialData.id), {
-          preserveScroll: true,
-          onSuccess: () => {
-            onClose();
-            resolve({ name: itemName });
-          },
-          onError: (err) => {
-            reject(err);
-          },
-        });
-      });
+      const toastId = toast.loading('Updating item...');
+      activeToastIdRef.current = toastId;
 
-      toast.promise(updatePromise, {
-        loading: 'Updating item...',
-        success: (res) => `Item "${res.name}" successfully updated.`,
-        error: 'Failed to update item. Please check the form for errors.',
+      put(route('itemmaster.update', initialData.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+          if (!isMountedRef.current) return;
+          onClose();
+          toast.success(`Item "${itemName}" successfully updated.`, { id: toastId });
+          activeToastIdRef.current = null;
+        },
+        onError: () => {
+          if (!isMountedRef.current) return;
+          toast.error('Failed to update item. Please check the form for errors.', { id: toastId });
+          activeToastIdRef.current = null;
+        },
       });
     }
   };
@@ -447,7 +471,7 @@ export function ItemMasterModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition border border-slate-200 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {isViewOnly ? 'Close' : 'Cancel'}
             </button>

@@ -1,5 +1,4 @@
-// Import React hooks, icons, Inertia form helper, and toast notifications
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   X,
   Building2,
@@ -10,14 +9,15 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from 'lucide-react';
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
-// Read UOM label from joined columns with fallback to 'Unit'
+// Resolves raw UOM label from record fields
 const getRawUom = (record) =>
   record?.uom_name || record?.uom_code || record?.uom || 'Unit';
 
-// Read previous RF number across possible field names
+// Resolves previous RF reference if present
 const getPreviousRf = (record) =>
   record?.previous_rf_num ||
   record?.prev_rf_num ||
@@ -25,7 +25,7 @@ const getPreviousRf = (record) =>
   record?.prev_rf ||
   null;
 
-// Singularize or pluralize UOM label based on quantity count
+// Pluralizes UOM label based on count
 const pluralizeUom = (label, count) => {
   const clean = String(label || 'Unit').trim();
   if (!clean) return 'Units';
@@ -34,7 +34,6 @@ const pluralizeUom = (label, count) => {
   const isAllUpper = clean === clean.toUpperCase() && /[A-Z]/.test(clean);
   const lower = clean.toLowerCase();
 
-  // Keep words already ending in 's' unchanged (except 'ss', 'box', 'pcs')
   if (
     lower.endsWith('s') &&
     !lower.endsWith('ss') &&
@@ -43,7 +42,6 @@ const pluralizeUom = (label, count) => {
     return clean;
   }
 
-  // Add 'es' for sibilant endings
   if (
     lower.endsWith('x') ||
     lower.endsWith('z') ||
@@ -54,37 +52,61 @@ const pluralizeUom = (label, count) => {
     return isAllUpper ? `${clean}ES` : `${clean}es`;
   }
 
-  // Add 's' for words ending in 'ce'
   if (lower.endsWith('ce')) {
     return isAllUpper ? `${clean}S` : `${clean}s`;
   }
 
-  // Default plural form
   return isAllUpper ? `${clean}S` : `${clean}s`;
 };
 
-// Format a count with its UOM label, optionally lowercasing the unit name
+// Formats a count with its UOM label
 const formatCountWithUom = (count, baseUom, { lowercase = false } = {}) => {
   const num = Number(count ?? 0);
   const unitText = pluralizeUom(baseUom, num);
   return `${num.toLocaleString()} ${lowercase ? unitText.toLowerCase() : unitText}`;
 };
 
-// Combined details and baseline parstock modal for a property inventory row
 export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
-  // Initialize Inertia form state for updating parstock
+  const activeToastIdRef = useRef(null);
+  const isMountedRef = useRef(true);
+
   const { data, setData, transform, put, processing, reset, errors, clearErrors } = useForm({
     parstock: 0,
   });
 
-  // Sync form parstock value whenever modal opens with a new record
+  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const dismissActiveToast = () => {
+    if (activeToastIdRef.current !== null) {
+      toast.dismiss(activeToastIdRef.current);
+      activeToastIdRef.current = null;
+    }
+  };
+
+  // Listens for 403 invalid responses and cleans up toasts on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    const removeInvalidListener = router.on('invalid', (event) => {
+      if (event.detail?.response?.status === 403) {
+        dismissActiveToast();
+      }
+    });
+
+    return () => {
+      isMountedRef.current = false;
+      removeInvalidListener();
+      dismissActiveToast();
+    };
+  }, []);
+
+  // Syncs parstock form value when modal opens with a record
   useEffect(() => {
     if (!isOpen || !initialData) return;
     clearErrors();
     setData('parstock', Number(initialData.parstock ?? 0));
   }, [isOpen, initialData]);
 
-  // Close modal on Escape key when not currently submitting
+  // Closes modal on Escape key when not submitting
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event) => {
@@ -100,14 +122,12 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
 
   if (!isOpen || !initialData) return null;
 
-  // Derived display values for stock, parstock, deficit alert, and RF references
   const baseUom = getRawUom(initialData);
   const previousRf = getPreviousRf(initialData);
   const qty = Number(initialData.qty ?? 0);
   const currentPar = Number(data.parstock ?? 0);
   const serializedCount = Number(initialData.serialized_count ?? 0);
 
-  // Flag low stock when a positive baseline parstock target is set and stock is below it
   const isBelowPar = currentPar > 0 && qty < currentPar;
   const deficitQty = Math.max(0, currentPar - qty);
 
@@ -119,20 +139,19 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
     data.parstock === '' ? 2 : currentPar
   );
 
-  // Reset form state and close modal
   const handleClose = () => {
     clearErrors();
     reset();
     onClose();
   };
 
-  // Convert input to number while allowing empty string while typing
+  // Updates parstock state while typing
   const handleParstockChange = (e) => {
     const raw = e.target.value;
     setData('parstock', raw === '' ? '' : Number(raw));
   };
 
-  // Submit baseline parstock update via PUT to PropertyInventoryController@updateParstock
+  // Submits baseline par stock update
   const handleSubmit = (e) => {
     e.preventDefault();
     if (processing || !initialData?.id) return;
@@ -143,32 +162,36 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
       return;
     }
 
-    const updatePromise = new Promise((resolve, reject) => {
-      transform((formData) => ({
-        ...formData,
-        parstock: nextPar,
-      }));
+    dismissActiveToast();
+    const toastId = toast.loading('Updating baseline par stock...');
+    activeToastIdRef.current = toastId;
 
-      put(route('propertyparstocks.update', initialData.id), {
-        preserveScroll: true,
-        onSuccess: () => {
-          reset();
-          onClose();
-          resolve({ name: initialData.item_name, parstock: nextPar });
-        },
-        onError: (err) => {
-          reject(err);
-        },
-      });
-    });
+    transform((formData) => ({
+      ...formData,
+      parstock: nextPar,
+    }));
 
-    toast.promise(updatePromise, {
-      loading: 'Updating baseline par stock...',
-      success: (res) =>
-        `Par stock for "${res.name}" set to ${formatCountWithUom(res.parstock, baseUom, {
-          lowercase: true,
-        })}.`,
-      error: 'Failed to update par stock. Please check the value.',
+    put(route('propertyparstocks.update', initialData.id), {
+      preserveScroll: true,
+      onSuccess: () => {
+        if (!isMountedRef.current) return;
+        reset();
+        onClose();
+        toast.success(
+          `Par stock for "${initialData.item_name}" set to ${formatCountWithUom(
+            nextPar,
+            baseUom,
+            { lowercase: true }
+          )}.`,
+          { id: toastId }
+        );
+        activeToastIdRef.current = null;
+      },
+      onError: () => {
+        if (!isMountedRef.current) return;
+        toast.error('Failed to update par stock. Please check the value.', { id: toastId });
+        activeToastIdRef.current = null;
+      },
     });
   };
 
@@ -201,7 +224,7 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
           </button>
         </div>
 
-        {/* Modal Body & Parstock Form */}
+        {/* Modal Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-5 text-sm text-slate-700">
           {/* Primary Item, Property & Stock Summary */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
@@ -238,7 +261,7 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
             </div>
           </div>
 
-          {/* Low Par Stock Warning Banner */}
+          {/* Low Par Stock Alert */}
           {isBelowPar && (
             <div
               role="alert"
@@ -318,24 +341,43 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
             </div>
           </div>
 
-          {/* Editable Baseline Par Stock Input */}
+          {/* Baseline Par Stock Field: Editable only with Manage Property Parstock */}
           <div>
             <label
               htmlFor="property-parstock-input"
               className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5"
             >
-              Baseline Par Stock ({parInputLabelUom}) <span className="text-rose-600">*</span>
+              Baseline Par Stock ({parInputLabelUom}){' '}
+              <Can permission="Manage Property Parstock">
+                <span className="text-rose-600">*</span>
+              </Can>
             </label>
-            <input
-              id="property-parstock-input"
-              type="number"
-              min="0"
-              step="1"
-              value={data.parstock}
-              onChange={handleParstockChange}
-              className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono tabular-nums text-slate-900 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition"
-              required
-            />
+
+            <Can
+              permission="Manage Property Parstock"
+              fallback={
+                <input
+                  id="property-parstock-input"
+                  type="number"
+                  value={data.parstock}
+                  disabled
+                  readOnly
+                  className="w-full px-3.5 py-2 text-sm bg-slate-100 border border-slate-200 rounded-lg font-mono tabular-nums text-slate-600 cursor-not-allowed outline-none"
+                />
+              }
+            >
+              <input
+                id="property-parstock-input"
+                type="number"
+                min="0"
+                step="1"
+                value={data.parstock}
+                onChange={handleParstockChange}
+                className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono tabular-nums text-slate-900 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition"
+                required
+              />
+            </Can>
+
             {errors.parstock && (
               <span className="text-xs font-medium text-rose-700 mt-1.5 block">
                 {errors.parstock}
@@ -345,21 +387,34 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
 
           {/* Modal Footer Actions */}
           <div className="pt-4 border-t border-slate-200/80 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={handleClose}
-              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition cursor-pointer"
+            <Can
+              permission="Manage Property Parstock"
+              fallback={
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition cursor-pointer"
+                >
+                  Close
+                </button>
+              }
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={processing}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              {processing ? 'Saving...' : 'Save Par Stock'}
-            </button>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={processing}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {processing ? 'Saving...' : 'Save Par Stock'}
+              </button>
+            </Can>
           </div>
         </form>
       </div>

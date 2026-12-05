@@ -8,6 +8,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { ItemMasterModal } from '@/Components/Modals/ItemMasterModal';
 import { toast } from 'sonner';
+import Can from '@/Components/Can';
 
 const CATEGORY_PALETTE = [
   'bg-sky-50 text-sky-700 border-sky-200',
@@ -345,14 +346,16 @@ export default function ItemMaster({ item = [], unitofmeasures =[], skus = [], c
               Define global stock keeping units (SKUs), categories, UOM, and brand references.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleOpenCreate}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Add New Master Item
-          </button>
+          <Can permission="Manage Item Masterlist">
+            <button
+              type="button"
+              onClick={handleOpenCreate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition"
+            >
+              <Plus className="w-4 h-4" />
+              Add New Master Item
+            </button>
+          </Can>
         </div>
 
         {/* Filter and Search Bar */}
@@ -462,33 +465,37 @@ export default function ItemMaster({ item = [], unitofmeasures =[], skus = [], c
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenView(currentItem)}
-                              title="View Metadata"
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(currentItem)}
-                              title="Edit Master Record"
-                              className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setItemToDelete(currentItem);
-                                setIsDeleteModalOpen(true);
-                              }}
-                              title="Delete Record"
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <Can permission="View Item Masterlist">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenView(currentItem)}
+                                title="View Metadata"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            </Can>
+                            <Can permission="Manage Item Masterlist">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(currentItem)}
+                                title="Edit Master Record"
+                                className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setItemToDelete(currentItem);
+                                  setIsDeleteModalOpen(true);
+                                }}
+                                title="Delete Record"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </Can>
                           </div>
                         </td>
                       </tr>
