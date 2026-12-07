@@ -134,11 +134,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         // Transaction views (renders Inventory/Transaction/*)
         Route::get('/inventoryadjustments', [InventoryAdjustmentController::class, 'index'])
+            ->middleware('permission:View Inventory Adjustments')
             ->name('inventoryadjustments');
     });
 
     // Inventory adjustment store action
     Route::post('/inventory-adjustments', [InventoryAdjustmentController::class, 'store'])
+        ->middleware('permission:Manage Inventory Adjustments')
         ->name('inventory-adjustments.store');
 
     // Requisitions pages

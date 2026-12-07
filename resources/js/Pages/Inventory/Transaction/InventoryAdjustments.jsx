@@ -3,14 +3,43 @@ import { Head, usePage } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { SlidersHorizontal, Plus, Search, Building2, Warehouse } from 'lucide-react';
 import { InventoryAdjustmentModal } from '@/Components/Modals/InventoryAdjustmentModal';
+import Can from '@/Components/Can';
 
+// Fallback adjustment reasons if none are passed from the controller
 const DEFAULT_REASONS = [
   'Physical Count Variance',
-  'Damaged / Defective',
-  'Write-Off / Spoilage',
   'System / Data Correction',
-  'Lost / Missing Stock',
+  'Damage',
+  'Defective',
+  'Lost / Missing',
+  'Decommissioned',
 ];
+
+// Collect unique role names from controller props and shared Inertia auth user data
+function extractRoleNames(authUser, propRoles) {
+  const collected = [];
+
+  const pushRole = (entry) => {
+    if (!entry) return;
+    if (typeof entry === 'string') {
+      collected.push(entry);
+    } else if (typeof entry === 'object' && entry.name) {
+      collected.push(String(entry.name));
+    }
+  };
+
+  if (Array.isArray(propRoles)) {
+    propRoles.forEach(pushRole);
+  }
+  if (Array.isArray(authUser?.roles)) {
+    authUser.roles.forEach(pushRole);
+  }
+  if (Array.isArray(authUser?.role_names)) {
+    authUser.role_names.forEach(pushRole);
+  }
+
+  return [...new Set(collected)];
+}
 
 export default function InventoryAdjustments({
   adjustments = [],
@@ -20,19 +49,41 @@ export default function InventoryAdjustments({
   mainInventoryStocks = {},
   propertyStocks = {},
   serializedUnitsByItem = {},
+  userPropertyId: propUserPropertyId,
+  userRoles: propUserRoles = [],
+  canSelectAnyProperty = false,
 }) {
+  // Read shared auth props from Inertia page context
   const { auth } = usePage().props;
-  const userPropertyId =
-    auth?.user?.property_id !== undefined && auth?.user?.property_id !== null
-      ? String(auth.user.property_id)
-      : '';
 
-  // Filter state for table search and inventory target ('all' | 'main_inventory' | property_id)
+  // Prefer explicit prop when provided, otherwise fall back to auth.user.property_id
+  const rawPropertyId =
+    propUserPropertyId !== undefined && propUserPropertyId !== null
+      ? propUserPropertyId
+      : auth?.user?.property_id;
+
+  const userPropertyId =
+    rawPropertyId !== undefined && rawPropertyId !== null ? String(rawPropertyId) : '';
+
+  // Merge user role names from props and shared auth data
+  const userRoles = useMemo(
+    () => extractRoleNames(auth?.user, propUserRoles),
+    [auth?.user, propUserRoles]
+  );
+
+  // Normalize available reason options from controller prop or fallback list
+  const availableReasons = useMemo(
+    () => (Array.isArray(reasonCodes) && reasonCodes.length > 0 ? reasonCodes : DEFAULT_REASONS),
+    [reasonCodes]
+  );
+
+  // Filter state for table search, target dropdown, reason dropdown, and modal visibility
   const [searchQuery, setSearchQuery] = useState('');
   const [targetFilter, setTargetFilter] = useState('all');
+  const [reasonFilter, setReasonFilter] = useState('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  // Filter adjustment history by search term and target scope
+  // Filter adjustment history rows by search keyword, target, and reason code
   const filteredAdjustments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return (Array.isArray(adjustments) ? adjustments : []).filter((row) => {
@@ -51,16 +102,21 @@ export default function InventoryAdjustments({
           ? row.property_id == null
           : String(row.property_id) === String(targetFilter);
 
-      return matchesQuery && matchesTarget;
+      const matchesReason =
+        reasonFilter === 'all'
+          ? true
+          : String(row.reason_code ?? '') === reasonFilter;
+
+      return matchesQuery && matchesTarget && matchesReason;
     });
-  }, [adjustments, searchQuery, targetFilter]);
+  }, [adjustments, searchQuery, targetFilter, reasonFilter]);
 
   return (
     <AuthenticatedLayout pageTitle={['Inventory', 'Inventory Adjustments']}>
       <Head title="Inventory Adjustments" />
 
       <div className="p-6 space-y-6 bg-slate-50 min-h-screen">
-        {/* Page header and action button */}
+        {/* Page header and "New Adjustment" button guarded by permission */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold text-slate-800 flex items-center gap-2">
@@ -71,20 +127,21 @@ export default function InventoryAdjustments({
               Adjust stock counts for Main Inventory (Central Warehouse) or individual Properties in one place.
             </p>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setIsModalOpen(true)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            New Adjustment
-          </button>
+          <Can permission="Manage Inventory Adjustments">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg shadow-sm transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Adjustment
+            </button>
+          </Can>
         </div>
 
-        {/* Search and target filter bar */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3 justify-between items-center shadow-sm">
-          <div className="relative w-full sm:w-80">
+        {/* Search input, target filter, and reason filter bar */}
+        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col lg:flex-row gap-3 justify-between items-stretch lg:items-center shadow-sm">
+          <div className="relative w-full lg:w-80">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
@@ -95,19 +152,34 @@ export default function InventoryAdjustments({
             />
           </div>
 
-          <select
-            value={targetFilter}
-            onChange={(e) => setTargetFilter(e.target.value)}
-            className="w-full sm:w-auto px-3 py-2 text-sm border border-slate-200 rounded-lg text-slate-700 bg-white outline-none focus:border-indigo-600"
-          >
-            <option value="all">All Targets (Main &amp; Properties)</option>
-            <option value="main_inventory">Main Inventory (Central Warehouse)</option>
-            {properties.map((p) => (
-              <option key={p.id} value={String(p.id)}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
+            <select
+              value={targetFilter}
+              onChange={(e) => setTargetFilter(e.target.value)}
+              className="w-full sm:w-auto px-3 py-2 text-sm border border-slate-200 rounded-lg text-slate-700 bg-white outline-none focus:border-indigo-600"
+            >
+              <option value="all">All Targets (Main &amp; Properties)</option>
+              <option value="main_inventory">Main Inventory (Central Warehouse)</option>
+              {properties.map((p) => (
+                <option key={p.id} value={String(p.id)}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={reasonFilter}
+              onChange={(e) => setReasonFilter(e.target.value)}
+              className="w-full sm:w-auto px-3 py-2 text-sm border border-slate-200 rounded-lg text-slate-700 bg-white outline-none focus:border-indigo-600"
+            >
+              <option value="all">All Reasons</option>
+              {availableReasons.map((reason) => (
+                <option key={reason} value={reason}>
+                  {reason}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {/* Adjustment history table */}
@@ -131,10 +203,13 @@ export default function InventoryAdjustments({
                     const isMain = adj.property_id == null;
                     return (
                       <tr key={adj.id} className="hover:bg-slate-50/80 transition">
+                        {/* Item name and SKU */}
                         <td className="py-3.5 px-4">
                           <div className="font-semibold text-slate-900">{adj.item_name}</div>
                           <div className="text-xs font-mono text-slate-400">{adj.sku}</div>
                         </td>
+
+                        {/* Target warehouse or property */}
                         <td className="py-3.5 px-4">
                           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
                             {isMain ? (
@@ -145,11 +220,15 @@ export default function InventoryAdjustments({
                             {adj.target_label}
                           </span>
                         </td>
+
+                        {/* Previous vs. new stock count */}
                         <td className="py-3.5 px-4 font-mono text-xs">
                           {adj.old_qty} to{' '}
                           <span className="font-bold text-slate-900">{adj.new_qty}</span>{' '}
                           <span className="text-slate-400 font-sans">{adj.uom_name}</span>
                         </td>
+
+                        {/* Net variance badge */}
                         <td className="py-3.5 px-4">
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border tabular-nums ${
@@ -163,12 +242,16 @@ export default function InventoryAdjustments({
                             {delta > 0 ? `+${delta}` : delta}
                           </span>
                         </td>
+
+                        {/* Adjustment reason and optional notes */}
                         <td className="py-3.5 px-4">
                           <div className="font-medium text-slate-800 text-xs">{adj.reason_code}</div>
                           {adj.remarks && (
                             <div className="text-xs text-slate-500 mt-0.5">{adj.remarks}</div>
                           )}
                         </td>
+
+                        {/* Actor and timestamp */}
                         <td className="py-3.5 px-4 text-xs text-slate-500">
                           <div>{adj.adjusted_by_name || 'System'}</div>
                           <div className="text-[11px] text-slate-400">
@@ -190,17 +273,19 @@ export default function InventoryAdjustments({
           </div>
         </div>
 
-        {/* Separated adjustment modal */}
+        {/* Inventory adjustment modal receiving user scope and role info */}
         <InventoryAdjustmentModal
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           items={items}
           properties={properties}
-          reasonCodes={reasonCodes}
+          reasonCodes={availableReasons}
           mainInventoryStocks={mainInventoryStocks}
           propertyStocks={propertyStocks}
           serializedUnitsByItem={serializedUnitsByItem}
           userPropertyId={userPropertyId}
+          userRoles={userRoles}
+          canSelectAnyProperty={canSelectAnyProperty}
         />
       </div>
     </AuthenticatedLayout>

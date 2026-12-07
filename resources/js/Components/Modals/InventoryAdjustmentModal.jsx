@@ -13,19 +13,43 @@ import {
 import { useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
 
+// Report-friendly reason codes when none are passed from the server
+const DEFAULT_REASON_CODES = [
+  'Physical Count Variance',
+  'System / Data Correction',
+  'Damage',
+  'Defective',
+  'Lost / Missing',
+  'Decommissioned',
+];
+
+// Unit statuses treated as available when not deployed to a location
 const AVAILABLE_UNIT_STATUSES = [
   'available',
   'in property',
   'in property (available)',
 ];
 
+// Report-specific reason codes that represent stock loss, damage, or decommissioning
 const WRITE_OFF_REASONS = new Set([
-  'Damaged / Defective',
-  'Write-Off / Spoilage',
-  'Lost / Missing Stock',
+  'Damage',
+  'Defective',
+  'Lost / Missing',
+  'Decommissioned',
 ]);
 
-// Resolve named route via Ziggy if available, with fallback to '/inventory-adjustments'
+// Full-access roles that can adjust Main Inventory and choose any property
+const FULL_ACCESS_ROLES = new Set([
+  'super admin',
+  'administrator',
+]);
+
+// Roles allowed to adjust Main Inventory or Property, but locked to their own assigned property
+const WAREHOUSE_AND_OWN_PROPERTY_ROLES = new Set([
+  'system administrator',
+]);
+
+// Resolve the store route via Ziggy if available, falling back to '/inventory-adjustments'
 function getAdjustmentStoreUrl() {
   if (typeof window !== 'undefined' && typeof window.route === 'function') {
     try {
@@ -37,7 +61,7 @@ function getAdjustmentStoreUrl() {
   return '/inventory-adjustments';
 }
 
-// Determine whether a serialized unit is currently In Use vs Available
+// Determine whether a serialized unit is currently In Use or Available
 function isUnitInUse(unit) {
   if (!unit) return false;
   if (typeof unit.is_in_use === 'boolean') {
@@ -48,6 +72,15 @@ function isUnitInUse(unit) {
   }
   const normalized = String(unit.status || 'Available').trim().toLowerCase();
   return !AVAILABLE_UNIT_STATUSES.includes(normalized);
+}
+
+// Normalize role entries (strings or objects with .name) into lowercase role names
+function normalizeRoleNames(userRoles = []) {
+  if (!Array.isArray(userRoles)) return [];
+  return userRoles
+    .map((role) => (typeof role === 'string' ? role : role?.name ?? ''))
+    .map((name) => String(name).trim().toLowerCase())
+    .filter(Boolean);
 }
 
 // Searchable, scrollable dropdown for catalog items, serial numbers, and reason codes
@@ -64,11 +97,13 @@ function SearchableSelect({
   hasError = false,
   openUpward = false,
 }) {
+  // Dropdown open state and live search query
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const containerRef = useRef(null);
   const searchInputRef = useRef(null);
 
+  // Locate the currently selected option object
   const safeOptions = Array.isArray(options) ? options : [];
   const selectedOption = safeOptions.find(
     (opt) => String(getOptionValue(opt) ?? '') === String(value ?? '') && String(value ?? '') !== ''
@@ -78,6 +113,7 @@ function SearchableSelect({
   const selectedBadge =
     selectedOption && getOptionBadge ? getOptionBadge(selectedOption) : null;
 
+  // Filter options by label, sub-label (such as SKU/serial), or status badge text
   const filteredOptions = safeOptions.filter((opt) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
@@ -87,7 +123,7 @@ function SearchableSelect({
     return label.includes(q) || sub.includes(q) || badgeText.includes(q);
   });
 
-  // Close dropdown on outside click or Escape, and focus search input when opened
+  // Close dropdown on outside click or Escape key, and focus search input when opened
   useEffect(() => {
     if (!isOpen) return;
 
@@ -119,6 +155,7 @@ function SearchableSelect({
     };
   }, [isOpen]);
 
+  // Commit chosen value and reset search state
   const handleSelect = (nextVal) => {
     onChange(nextVal);
     setIsOpen(false);
@@ -127,6 +164,7 @@ function SearchableSelect({
 
   return (
     <div ref={containerRef} className="relative">
+      {/* Trigger button displaying selected value and optional badge/sub-label */}
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
@@ -167,13 +205,14 @@ function SearchableSelect({
         />
       </button>
 
-      {/* Open upward for lower fields (like Reason Code) so options stay inside the viewport */}
+      {/* Dropdown menu (opens upward when openUpward is true so lower fields stay in view) */}
       {isOpen && (
         <div
           className={`absolute left-0 right-0 z-[70] bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden ${
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >
+          {/* Search box inside dropdown */}
           <div className="p-2 border-b border-slate-100 bg-slate-50">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -189,6 +228,7 @@ function SearchableSelect({
             </div>
           </div>
 
+          {/* Scrollable list of matching options */}
           <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
             {filteredOptions.length > 0 ? (
               filteredOptions.map((opt, idx) => {
@@ -254,16 +294,41 @@ export function InventoryAdjustmentModal({
   items = [],
   serializedUnitsByItem = {},
   properties = [],
-  reasonCodes = [],
+  reasonCodes = DEFAULT_REASON_CODES,
   mainInventoryStocks = {},
   propertyStocks = {},
   userPropertyId = '',
+  userRoles = [],
+  canSelectAnyProperty = false,
 }) {
-  const defaultReason = reasonCodes[0] || 'Physical Count Variance';
+  const activeReasonCodes =
+    Array.isArray(reasonCodes) && reasonCodes.length > 0 ? reasonCodes : DEFAULT_REASON_CODES;
+  const defaultReason = activeReasonCodes[0] || 'Physical Count Variance';
 
+  // Normalize assigned property ID and role permissions
+  const normalizedUserPropertyId =
+    userPropertyId !== null && userPropertyId !== undefined ? String(userPropertyId) : '';
+  const roleNames = useMemo(() => normalizeRoleNames(userRoles), [userRoles]);
+
+  const hasFullAccess =
+    Boolean(canSelectAnyProperty) || roleNames.some((r) => FULL_ACCESS_ROLES.has(r));
+  const isSystemAdmin =
+    !hasFullAccess && roleNames.some((r) => WAREHOUSE_AND_OWN_PROPERTY_ROLES.has(r));
+
+  // System Admin and Full Access roles can pick Main Inventory or Property; others are locked to Property
+  const canChooseTargetScope = hasFullAccess || isSystemAdmin;
+  const isTargetLocked = !canChooseTargetScope && normalizedUserPropertyId !== '';
+
+  // Disable property selection for System Administrator and non-full-access users
+  const isPropertyLocked = !hasFullAccess;
+
+  // Non-privileged property users start on 'property'; warehouse-capable roles start on 'main_inventory'
+  const initialScopeTarget = canChooseTargetScope ? 'main_inventory' : 'property';
+
+  // Inertia form state for submitting the stock adjustment
   const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
-    scope_target: 'main_inventory',
-    property_id: userPropertyId || '',
+    scope_target: initialScopeTarget,
+    property_id: normalizedUserPropertyId,
     item_id: '',
     asset_unit_id: '',
     new_qty: '',
@@ -271,20 +336,28 @@ export function InventoryAdjustmentModal({
     remarks: '',
   });
 
-  // Reset form fields and errors whenever the modal opens
+  // Reset form fields and clear errors whenever the modal opens
   useEffect(() => {
     if (!isOpen) return;
     clearErrors();
     setData({
-      scope_target: 'main_inventory',
-      property_id: userPropertyId || '',
+      scope_target: canChooseTargetScope ? 'main_inventory' : 'property',
+      // Always pre-select assigned property so Property Inventory defaults to user's own property
+      property_id: normalizedUserPropertyId,
       item_id: '',
       asset_unit_id: '',
       new_qty: '',
       reason_code: defaultReason,
       remarks: '',
     });
-  }, [isOpen, userPropertyId, defaultReason]);
+  }, [isOpen, canChooseTargetScope, normalizedUserPropertyId, defaultReason]);
+
+  // Limit selectable properties to the user's assigned property when property-locked
+  const selectableProperties = useMemo(() => {
+    const list = Array.isArray(properties) ? properties : [];
+    if (!isPropertyLocked) return list;
+    return list.filter((p) => String(p.id) === normalizedUserPropertyId);
+  }, [properties, isPropertyLocked, normalizedUserPropertyId]);
 
   // Only show items added to main_inventory (for warehouse) or property_inventory (for selected property)
   const filteredItems = useMemo(() => {
@@ -328,7 +401,7 @@ export function InventoryAdjustmentModal({
 
   const isSerializedItem = itemSerializedUnits.length > 0;
 
-  // Look up current stock balance from main_inventory or property_inventory
+  // Look up current system stock balance from main_inventory or property_inventory
   const currentSystemQty = useMemo(() => {
     if (!data.item_id) return 0;
 
@@ -342,7 +415,7 @@ export function InventoryAdjustmentModal({
     return Number(propertyStocks?.[`${data.property_id}:${data.item_id}`] ?? 0);
   }, [data.item_id, data.scope_target, data.property_id, mainInventoryStocks, propertyStocks]);
 
-  // Preview net variance between new counted quantity and current system quantity
+  // Calculate preview delta between new counted quantity and current system quantity
   const parsedNewQty = data.new_qty === '' ? null : Number(data.new_qty);
   const previewDelta =
     parsedNewQty !== null && !Number.isNaN(parsedNewQty)
@@ -351,17 +424,31 @@ export function InventoryAdjustmentModal({
 
   const isWriteOffReason = WRITE_OFF_REASONS.has(data.reason_code);
 
+  // Do not render modal DOM when closed
   if (!isOpen) return null;
 
-  const reasonOptions = reasonCodes.map((reason) => ({ id: reason, name: reason }));
+  const reasonOptions = activeReasonCodes.map((reason) => ({ id: reason, name: reason }));
   const fieldErrorList = Object.entries(errors || {});
 
-  // Switch between Main Inventory (Central Warehouse) and Property Inventory
+  // Switch between Main Inventory and Property Inventory while keeping user's assigned property when locked
   const handleTargetModeChange = (nextMode) => {
+    if (!canChooseTargetScope && nextMode !== 'property') {
+      return;
+    }
+
+    const nextPropertyId =
+      nextMode === 'property'
+        ? isPropertyLocked
+          ? normalizedUserPropertyId
+          : data.property_id || normalizedUserPropertyId || ''
+        : isPropertyLocked
+        ? normalizedUserPropertyId
+        : '';
+
     setData({
       ...data,
       scope_target: nextMode,
-      property_id: nextMode === 'property' ? data.property_id || userPropertyId || '' : '',
+      property_id: nextPropertyId,
       item_id: '',
       asset_unit_id: '',
     });
@@ -369,7 +456,7 @@ export function InventoryAdjustmentModal({
     if (errors.item_id) clearErrors('item_id');
   };
 
-  // Submit adjustment to Laravel and show Sonner toast feedback
+  // Submit adjustment form to Laravel and display Sonner toast feedback
   const handleSubmit = (e) => {
     e.preventDefault();
     if (processing) return;
@@ -423,7 +510,7 @@ export function InventoryAdjustmentModal({
           </button>
         </div>
 
-        {/* Two-column landscape body: left side note panel, right side adjustment form */}
+        {/* Two-column landscape body: left side guidance notes, right side adjustment form */}
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12">
           {/* Left panel: pre-submit guidance notes */}
           <aside className="md:col-span-5 bg-slate-50/80 border-b md:border-b-0 md:border-r border-slate-200 p-4 sm:p-5 overflow-y-auto">
@@ -440,8 +527,9 @@ export function InventoryAdjustmentModal({
                   <div className="font-semibold text-slate-800">Stock Count Sync</div>
                   <p className="mt-0.5">
                     Sets the selected target&apos;s balance directly to <strong>New Counted Qty</strong>.
-                    Lower the count (for example, from 2 to 1) when writing off a damaged, lost, or
-                    decommissioned unit.
+                    Lower the count (for example, from 2 to 1) when recording <strong>Damage</strong>,{' '}
+                    <strong>Defective</strong>, <strong>Lost / Missing</strong>, or{' '}
+                    <strong>Decommissioned</strong> stock.
                   </p>
                 </div>
 
@@ -454,11 +542,12 @@ export function InventoryAdjustmentModal({
                 </div>
 
                 <div className="pt-2 border-t border-slate-100">
-                  <div className="font-semibold text-slate-800">Serialized Status Updates</div>
+                  <div className="font-semibold text-slate-800">Serialized Status &amp; Reports</div>
                   <p className="mt-0.5">
-                    Selecting a serial with <em>Damaged / Defective</em> or{' '}
-                    <em>Write-Off / Spoilage</em> updates its status to <strong>Damage</strong>, and{' '}
-                    <em>Lost / Missing Stock</em> updates it to <strong>Decommissioned</strong>.
+                    Selecting a serial with <strong>Damage</strong> or <strong>Defective</strong>{' '}
+                    updates unit status to <strong>Damage</strong>, and <strong>Lost / Missing</strong>{' '}
+                    or <strong>Decommissioned</strong> updates it to <strong>Decommissioned</strong>—keeping
+                    report filters clean.
                   </p>
                 </div>
               </div>
@@ -472,6 +561,7 @@ export function InventoryAdjustmentModal({
             className="md:col-span-7 overflow-y-auto px-4 sm:px-6 py-4 space-y-3.5 text-sm"
             noValidate
           >
+            {/* Summary banner for validation or server errors */}
             {fieldErrorList.length > 0 && (
               <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 space-y-1">
                 <div className="flex items-start gap-2">
@@ -487,27 +577,37 @@ export function InventoryAdjustmentModal({
               </div>
             )}
 
+            {/* Adjust Target selector (System Admin & Full Access can pick Main or Property; others locked to Property) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
                 Adjust Target <span className="text-rose-500">*</span>
               </label>
               <select
-                value={data.scope_target}
+                value={isTargetLocked ? 'property' : data.scope_target}
+                disabled={isTargetLocked}
                 onChange={(e) => handleTargetModeChange(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-900 font-medium outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20"
+                className={`w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg font-medium outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 ${
+                  isTargetLocked
+                    ? 'bg-slate-100/80 text-slate-700 cursor-not-allowed'
+                    : 'bg-white text-slate-900'
+                }`}
               >
-                <option value="main_inventory">Main Inventory (Central Warehouse)</option>
+                {canChooseTargetScope && (
+                  <option value="main_inventory">Main Inventory (Central Warehouse)</option>
+                )}
                 <option value="property">Property Inventory</option>
               </select>
             </div>
 
+            {/* Property / Branch selector (disabled for System Admin & non-full-access users; enabled for Super Admin / Admin) */}
             {data.scope_target === 'property' && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
                   Property / Branch <span className="text-rose-500">*</span>
                 </label>
                 <select
-                  value={data.property_id}
+                  value={isPropertyLocked ? normalizedUserPropertyId : data.property_id}
+                  disabled={isPropertyLocked}
                   onChange={(e) =>
                     setData({
                       ...data,
@@ -516,10 +616,14 @@ export function InventoryAdjustmentModal({
                       asset_unit_id: '',
                     })
                   }
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-900 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20"
+                  className={`w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 ${
+                    isPropertyLocked
+                      ? 'bg-slate-100/80 text-slate-700 cursor-not-allowed'
+                      : 'bg-white text-slate-900'
+                  }`}
                 >
                   <option value="">Select property...</option>
-                  {properties.map((p) => (
+                  {selectableProperties.map((p) => (
                     <option key={p.id} value={String(p.id)}>
                       {p.name}
                     </option>
@@ -531,6 +635,7 @@ export function InventoryAdjustmentModal({
               </div>
             )}
 
+            {/* Catalog item selector scoped to target warehouse or property */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
                 Catalog Item <span className="text-rose-500">*</span>
@@ -557,12 +662,12 @@ export function InventoryAdjustmentModal({
               )}
             </div>
 
-            {/* Show serial number selector with per-unit Available / In Use badges */}
+            {/* Serial number selector shown only when the selected item has serialized units in scope */}
             {isSerializedItem && (
               <div>
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
                   <Cpu className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  <span>Serialized Unit (Damage / Lost / Variance)</span>
+                  <span>Serialized Unit (Damage / Defective / Lost / Decommissioned)</span>
                 </label>
                 <SearchableSelect
                   value={data.asset_unit_id}
@@ -592,6 +697,7 @@ export function InventoryAdjustmentModal({
               </div>
             )}
 
+            {/* Current system quantity vs. new counted quantity */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
@@ -627,6 +733,7 @@ export function InventoryAdjustmentModal({
               </div>
             </div>
 
+            {/* Net variance preview */}
             {previewDelta !== null && data.item_id && (
               <div className="px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-700 flex items-center justify-between">
                 <span>Net adjustment variance:</span>
@@ -644,6 +751,7 @@ export function InventoryAdjustmentModal({
               </div>
             )}
 
+            {/* Warning when a write-off reason and serial are chosen without lowering New Counted Qty */}
             {isWriteOffReason && data.asset_unit_id && previewDelta !== null && previewDelta >= 0 && (
               <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
                 You selected a write-off reason and a serialized unit, but <strong>New Counted Qty</strong>{' '}
@@ -651,6 +759,7 @@ export function InventoryAdjustmentModal({
               </div>
             )}
 
+            {/* Reason code selector (opens upward to avoid clipping near bottom) */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
                 Reason Code <span className="text-rose-500">*</span>
@@ -672,6 +781,7 @@ export function InventoryAdjustmentModal({
               )}
             </div>
 
+            {/* Optional remarks / notes */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
                 Remarks / Notes
@@ -687,7 +797,7 @@ export function InventoryAdjustmentModal({
           </form>
         </div>
 
-        {/* Pinned footer */}
+        {/* Pinned modal footer */}
         <div className="px-4 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col-reverse sm:flex-row justify-end gap-2.5 shrink-0">
           <button
             type="button"

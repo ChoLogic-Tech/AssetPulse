@@ -45,9 +45,9 @@ const SIDEBAR_MENUS = [
                 icon: ArrowLeftRight,
                 submenu: true,
                 submenuItems: [
-                    { title: "Inventory Adjustment", icon: ClipboardPenLine , href: "/inventory/inventoryadjustments"},
-                    { title: "Deployments", icon: MapPin, href: "/inventory/deployments" },
-                    { title: "Borrowing", icon: Repeat, href: "/inventory/borrowing" }
+                    { title: "Inventory Adjustment", icon: ClipboardPenLine , href: "/inventory/inventoryadjustments", permission: "View Inventory Adjustments" },
+                    { title: "Deployments", icon: MapPin, href: "/inventory/deployments", permission: "View Inventory Deployments" },
+                    { title: "Borrowing", icon: Repeat, href: "/inventory/borrowing", permission: "View Inventory Borrowing" }
                 ]
             }
         ]

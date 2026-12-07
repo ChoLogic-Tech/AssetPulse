@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -27,7 +28,7 @@ class PropertyInventoryController extends Controller
             })
             ->select([
                 'pi.id',
-                'pi.property_id',
+                'pi.property_id', // Required by frontend to verify property ownership
                 'pi.item_id',
                 'pi.qty',
                 'pi.parstock',
@@ -112,6 +113,28 @@ class PropertyInventoryController extends Controller
     // Save an updated base parstock value for a property_inventory record
     public function updateParstock(Request $request, int $propertyInventoryId)
     {
+        $user = $request->user();
+
+        // Ensure request is authenticated
+        if (! $user) {
+            abort(401);
+        }
+
+        // Fetch target record first so we know which property_id is being updated
+        $record = DB::table('property_inventory')
+            ->select(['id', 'property_id', 'parstock'])
+            ->where('id', $propertyInventoryId)
+            ->first();
+
+        if (! $record) {
+            abort(404, 'Property inventory record not found.');
+        }
+
+        // Block update if user lacks permission or is trying to edit an unassigned property
+        if (! $this->canUpdatePropertyParstock($user, (int) $record->property_id)) {
+            abort(403, 'You are not authorized to update par stock for this property.');
+        }
+
         // Validate non-negative integer parstock
         $validated = $request->validate([
             'parstock' => ['required', 'integer', 'min:0'],
@@ -126,5 +149,75 @@ class PropertyInventoryController extends Controller
             ]);
 
         return back()->with('success', 'Property parstock updated.');
+    }
+
+    // Check if user has Manage Property Parstock and either is a global admin or owns the target property
+    private function canUpdatePropertyParstock(?Authenticatable $user, int $targetPropertyId): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        // Step 1: User must hold the base parstock permission
+        $hasPermission = method_exists($user, 'can')
+            ? (bool) $user->can('Manage Property Parstock')
+            : false;
+
+        if (! $hasPermission) {
+            return false;
+        }
+
+        // Step 2: Super Admin and System Administrator can update parstock on any property
+        if ($this->isGlobalAdmin($user)) {
+            return true;
+        }
+
+        // Step 3: Regular users can only update parstock on their assigned property/properties
+        return in_array($targetPropertyId, $this->getAssignedPropertyIds($user), true);
+    }
+
+    // Check if user holds Super Admin or System Administrator role
+    private function isGlobalAdmin(?Authenticatable $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        $globalRoles = ['Super Admin', 'System Administrator'];
+
+        // Check Spatie roles if available
+        if (method_exists($user, 'hasAnyRole') && $user->hasAnyRole($globalRoles)) {
+            return true;
+        }
+
+        // Fallback check against role_name attribute or role relation
+        $roleName = $user->role_name ?? $user->role?->name ?? null;
+
+        return is_string($roleName) && in_array($roleName, $globalRoles, true);
+    }
+
+    // Resolve all property IDs assigned to the user
+    private function getAssignedPropertyIds(?Authenticatable $user): array
+    {
+        if (! $user) {
+            return [];
+        }
+
+        // Multi-property pivot relationship if defined on User model
+        if (method_exists($user, 'properties')) {
+            return $user->properties()
+                ->pluck('properties.id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+        }
+
+        // Single property_id foreign key on users table
+        if (isset($user->property_id) && $user->property_id !== null) {
+            return [(int) $user->property_id];
+        }
+
+        return [];
     }
 }

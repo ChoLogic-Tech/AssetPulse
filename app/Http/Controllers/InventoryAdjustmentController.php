@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\InventoryAdjustment;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -11,13 +12,14 @@ use Inertia\Inertia;
 
 class InventoryAdjustmentController extends Controller
 {
-    // Standard reason codes for physical counts, damage, and stock discrepancies
+    // Report-specific reason codes for counts, corrections, damage, defects, loss, and decommissioning
     private const REASON_CODES = [
         'Physical Count Variance',
-        'Damaged / Defective',
-        'Write-Off / Spoilage',
         'System / Data Correction',
-        'Lost / Missing Stock',
+        'Damage',
+        'Defective',
+        'Lost / Missing',
+        'Decommissioned',
     ];
 
     // Statuses treated as Available when the unit has no deployed location_id
@@ -27,9 +29,21 @@ class InventoryAdjustmentController extends Controller
         'in property (available)',
     ];
 
-    // Load adjustment history, scoped items, serialized units, properties, and stock balances
+    // Roles allowed to adjust Main Inventory and choose any property
+    private const FULL_ACCESS_ROLES = [
+        'super admin',
+        'administrator',
+    ];
+
+    // Roles allowed to adjust Main Inventory or Property, but restricted to their own assigned property
+    private const WAREHOUSE_AND_OWN_PROPERTY_ROLES = [
+        'system administrator',
+    ];
+
+    // Load adjustment history, scoped items, serialized units, properties, stock balances, and user scope
     public function index()
     {
+        // Query adjustment history joined with item, SKU, UOM, property, and user details
         $adjustments = InventoryAdjustment::query()
             ->from('inventory_adjustments as ia')
             ->join('item_masterlist as im', 'ia.item_id', '=', 'im.id')
@@ -57,12 +71,13 @@ class InventoryAdjustmentController extends Controller
             ->orderByDesc('ia.id')
             ->get();
 
-        // Track which catalog items exist in main_inventory and which properties hold each item
+        // Track which catalog items exist in main_inventory
         $mainInventoryItemIds = DB::table('main_inventory')
             ->pluck('item_id')
             ->map(fn ($id) => (int) $id)
             ->flip();
 
+        // Map each item_id to the property_ids that hold it in property_inventory
         $propertyItemMap = [];
         foreach (DB::table('property_inventory')->select('property_id', 'item_id')->get() as $pi) {
             if ($pi->property_id !== null && $pi->item_id !== null) {
@@ -117,6 +132,7 @@ class InventoryAdjustmentController extends Controller
             ];
         }
 
+        // Load master catalog items with SKU and UOM metadata
         $rawItems = DB::table('item_masterlist as im')
             ->leftJoin('sku as s', 'im.sku_id', '=', 's.id')
             ->leftJoin('uom as u', 'im.uom_id', '=', 'u.id')
@@ -129,6 +145,7 @@ class InventoryAdjustmentController extends Controller
             ->orderBy('im.item_name')
             ->get();
 
+        // Attach warehouse/property presence flags and availability info to each item
         $items = $rawItems->map(function ($item) use ($mainInventoryItemIds, $propertyItemMap, $itemHasInUseUnit) {
             $idInt = (int) $item->id;
             $hasInUse = isset($itemHasInUseUnit[$idInt]);
@@ -145,6 +162,7 @@ class InventoryAdjustmentController extends Controller
             ];
         })->values();
 
+        // Load all properties for selection and filtering
         $properties = DB::table('properties')
             ->select('id', 'name')
             ->orderBy('name')
@@ -164,6 +182,12 @@ class InventoryAdjustmentController extends Controller
             $propertyStocks["{$row->property_id}:{$row->item_id}"] = (int) $row->qty;
         }
 
+        // Extract current user's assigned property, roles, and multi-property permission flag
+        $user = Auth::user();
+        $userPropertyId = $user?->property_id !== null ? (int) $user->property_id : null;
+        $hasFullAccess = $this->hasFullPropertyAccess($user);
+        $userRoles = $this->extractUserRoles($user);
+
         return Inertia::render('Inventory/Transaction/InventoryAdjustments', [
             'adjustments' => $adjustments,
             'items' => $items,
@@ -172,12 +196,16 @@ class InventoryAdjustmentController extends Controller
             'reasonCodes' => self::REASON_CODES,
             'mainInventoryStocks' => $mainInventoryStocks,
             'propertyStocks' => $propertyStocks,
+            'userPropertyId' => $userPropertyId,
+            'userRoles' => $userRoles,
+            'canSelectAnyProperty' => $hasFullAccess,
         ]);
     }
 
     // Record an adjustment, optionally update the selected serialized unit, sync stock, and log to audit_logs
     public function store(Request $request)
     {
+        // Validate incoming adjustment payload
         $validated = $request->validate([
             'scope_target' => ['required', 'string', Rule::in(['main_inventory', 'property'])],
             'property_id' => [
@@ -215,7 +243,29 @@ class InventoryAdjustmentController extends Controller
         $remarks = isset($validated['remarks']) && trim((string) $validated['remarks']) !== ''
             ? trim((string) $validated['remarks'])
             : null;
+
+        // Enforce scope and property restrictions:
+        // - Super Admin / Administrator: can adjust Main Inventory or any property
+        // - System Administrator: can adjust Main Inventory or their own assigned property only
+        // - Standard / property-scoped users: can adjust their own assigned property only (no Main Inventory)
         $user = Auth::user();
+        $hasFullAccess = $this->hasFullPropertyAccess($user);
+        $canUseWarehouseAndOwnProperty = $this->canUseWarehouseAndOwnProperty($user);
+        $userPropertyId = $user?->property_id !== null ? (int) $user->property_id : null;
+
+        if (!$hasFullAccess) {
+            if ($isMainInventory && !$canUseWarehouseAndOwnProperty) {
+                return back()->withErrors([
+                    'scope_target' => 'You are restricted to your assigned property and cannot adjust Main Inventory.',
+                ]);
+            }
+
+            if (!$isMainInventory && $propertyId !== $userPropertyId) {
+                return back()->withErrors([
+                    'property_id' => 'You can only record inventory adjustments for your assigned property.',
+                ]);
+            }
+        }
 
         try {
             DB::transaction(function () use (
@@ -228,6 +278,7 @@ class InventoryAdjustmentController extends Controller
                 $remarks,
                 $user
             ) {
+                // Fetch item name and unit of measure for history and audit log descriptions
                 $itemMeta = DB::table('item_masterlist as im')
                     ->leftJoin('uom as u', 'im.uom_id', '=', 'u.id')
                     ->where('im.id', $itemId)
@@ -241,6 +292,7 @@ class InventoryAdjustmentController extends Controller
                 $uomLabel = strtolower((string) ($itemMeta?->uom_name ?: 'unit'));
 
                 if ($isMainInventory) {
+                    // Lock and update central warehouse stock balance
                     $mainRow = DB::table('main_inventory')
                         ->where('item_id', $itemId)
                         ->lockForUpdate()
@@ -278,6 +330,7 @@ class InventoryAdjustmentController extends Controller
 
                     $targetLabel = 'Main Inventory (Central Warehouse)';
                 } else {
+                    // Lock and update property-level stock balance
                     $propRow = DB::table('property_inventory')
                         ->where('property_id', $propertyId)
                         ->where('item_id', $itemId)
@@ -302,6 +355,7 @@ class InventoryAdjustmentController extends Controller
                     $targetLabel = $propName ?: "Property #{$propertyId}";
                 }
 
+                // If a serialized unit was chosen, update its status 1-to-1 with the selected reason code
                 $selectedSerial = null;
                 $unitStatusChangeText = null;
 
@@ -326,6 +380,7 @@ class InventoryAdjustmentController extends Controller
                     }
                 }
 
+                // Create the inventory adjustment record
                 $adjustment = InventoryAdjustment::create([
                     'item_id' => $itemId,
                     'property_id' => $propertyId,
@@ -337,6 +392,7 @@ class InventoryAdjustmentController extends Controller
                     'created_at' => now(),
                 ]);
 
+                // Write a detailed entry to audit_logs
                 if ($user) {
                     $diff = $newQty - $oldQty;
                     $changePhrase = $diff >= 0
@@ -388,12 +444,82 @@ class InventoryAdjustmentController extends Controller
         return redirect()->back()->with('success', 'Inventory adjustment recorded and stock updated.');
     }
 
-    // Map adjustment reason codes to asset_units status values when a serialized device is affected
+    // Check if user holds a full-access role (Super Admin or Administrator)
+    private function hasFullPropertyAccess(?Authenticatable $user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        if (
+            method_exists($user, 'hasAnyRole') &&
+            $user->hasAnyRole(['Super Admin', 'Administrator', 'super admin', 'administrator'])
+        ) {
+            return true;
+        }
+
+        foreach ($this->extractUserRoles($user) as $roleName) {
+            if (in_array(strtolower(trim((string) $roleName)), self::FULL_ACCESS_ROLES, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Check if user holds System Administrator role (can pick Main Inventory or Property, locked to own property)
+    private function canUseWarehouseAndOwnProperty(?Authenticatable $user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        if (
+            method_exists($user, 'hasAnyRole') &&
+            $user->hasAnyRole(['System Administrator', 'system administrator'])
+        ) {
+            return true;
+        }
+
+        foreach ($this->extractUserRoles($user) as $roleName) {
+            if (in_array(strtolower(trim((string) $roleName)), self::WAREHOUSE_AND_OWN_PROPERTY_ROLES, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Extract role names from Spatie getRoleNames() or user->roles collection/array
+    private function extractUserRoles(?Authenticatable $user): array
+    {
+        if (!$user) {
+            return [];
+        }
+
+        if (method_exists($user, 'getRoleNames')) {
+            return $user->getRoleNames()->values()->all();
+        }
+
+        if (isset($user->roles)) {
+            return collect($user->roles)
+                ->map(fn ($r) => is_string($r) ? $r : ($r->name ?? null))
+                ->filter()
+                ->values()
+                ->all();
+        }
+
+        return [];
+    }
+
+    // Map each report-specific reason code 1-to-1 to its corresponding asset_units status
     private function resolveUnitStatusFromReason(string $reasonCode): ?string
     {
         return match ($reasonCode) {
-            'Damaged / Defective', 'Write-Off / Spoilage' => 'Damage',
-            'Lost / Missing Stock' => 'Decommissioned',
+            'Damage' => 'Damage',
+            'Defective' => 'Defective',
+            'Lost / Missing' => 'Lost / Missing',
+            'Decommissioned' => 'Decommissioned',
             default => null,
         };
     }

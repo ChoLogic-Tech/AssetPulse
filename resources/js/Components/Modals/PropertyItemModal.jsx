@@ -9,9 +9,11 @@ import {
   AlertTriangle,
   CheckCircle2,
 } from 'lucide-react';
-import { router, useForm } from '@inertiajs/react';
+import { router, useForm, usePage } from '@inertiajs/react';
 import { toast } from 'sonner';
-import Can from '@/Components/Can';
+
+// Roles allowed to update par stock across all properties
+const GLOBAL_ADMIN_ROLES = ['Super Admin', 'System Administrator'];
 
 // Resolves raw UOM label from record fields
 const getRawUom = (record) =>
@@ -67,6 +69,10 @@ const formatCountWithUom = (count, baseUom, { lowercase = false } = {}) => {
 };
 
 export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
+  // Read authenticated user, permissions, roles, and assigned properties from Inertia shared props
+  const { auth } = usePage().props;
+  const user = auth?.user;
+
   const activeToastIdRef = useRef(null);
   const isMountedRef = useRef(true);
 
@@ -122,6 +128,38 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
 
   if (!isOpen || !initialData) return null;
 
+  // Normalize user permissions and role names
+  const permissions = Array.isArray(user?.permissions) ? user.permissions : [];
+  const roles = Array.isArray(user?.roles) ? [...user.roles] : [];
+  if (user?.role_name) {
+    roles.push(user.role_name);
+  }
+
+  // Normalize user's assigned property IDs (supports assigned_property_ids array or single property_id)
+  const assignedPropertyIds = Array.isArray(user?.assigned_property_ids) &&
+    user.assigned_property_ids.length > 0
+    ? user.assigned_property_ids.map(Number)
+    : user?.property_id !== undefined && user?.property_id !== null
+      ? [Number(user.property_id)]
+      : [];
+
+  // Check base permission and global admin role override
+  const hasManagePermission = permissions.includes('Manage Property Parstock');
+  const isGlobalAdmin = roles.some((role) => GLOBAL_ADMIN_ROLES.includes(role));
+
+  // Compare record's property_id against user's assigned properties
+  const targetPropertyId =
+    initialData?.property_id !== undefined && initialData?.property_id !== null
+      ? Number(initialData.property_id)
+      : null;
+
+  const isAssignedProperty =
+    targetPropertyId !== null && assignedPropertyIds.includes(targetPropertyId);
+
+  // Final UI flag: requires permission + (global admin OR assigned to this property)
+  const canEditParstock =
+    hasManagePermission && (isGlobalAdmin || isAssignedProperty);
+
   const baseUom = getRawUom(initialData);
   const previousRf = getPreviousRf(initialData);
   const qty = Number(initialData.qty ?? 0);
@@ -154,7 +192,8 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
   // Submits baseline par stock update
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (processing || !initialData?.id) return;
+    // Guard against unauthorized submit attempts
+    if (processing || !initialData?.id || !canEditParstock) return;
 
     const nextPar = Number(data.parstock);
     if (!Number.isInteger(nextPar) || nextPar < 0) {
@@ -341,31 +380,17 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
             </div>
           </div>
 
-          {/* Baseline Par Stock Field: Editable only with Manage Property Parstock */}
+          {/* Baseline Par Stock Field: Editable only when canEditParstock is true */}
           <div>
             <label
               htmlFor="property-parstock-input"
               className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5"
             >
               Baseline Par Stock ({parInputLabelUom}){' '}
-              <Can permission="Manage Property Parstock">
-                <span className="text-rose-600">*</span>
-              </Can>
+              {canEditParstock && <span className="text-rose-600">*</span>}
             </label>
 
-            <Can
-              permission="Manage Property Parstock"
-              fallback={
-                <input
-                  id="property-parstock-input"
-                  type="number"
-                  value={data.parstock}
-                  disabled
-                  readOnly
-                  className="w-full px-3.5 py-2 text-sm bg-slate-100 border border-slate-200 rounded-lg font-mono tabular-nums text-slate-600 cursor-not-allowed outline-none"
-                />
-              }
-            >
+            {canEditParstock ? (
               <input
                 id="property-parstock-input"
                 type="number"
@@ -376,7 +401,23 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
                 className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono tabular-nums text-slate-900 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition"
                 required
               />
-            </Can>
+            ) : (
+              <input
+                id="property-parstock-input"
+                type="number"
+                value={data.parstock}
+                disabled
+                readOnly
+                className="w-full px-3.5 py-2 text-sm bg-slate-100 border border-slate-200 rounded-lg font-mono tabular-nums text-slate-600 cursor-not-allowed outline-none"
+              />
+            )}
+
+            {/* Inform user why input is locked when they have the permission but not for this property */}
+            {hasManagePermission && !canEditParstock && (
+              <p className="text-xs text-slate-500 mt-1.5">
+                Read-only: you can only update par stock for your assigned property.
+              </p>
+            )}
 
             {errors.parstock && (
               <span className="text-xs font-medium text-rose-700 mt-1.5 block">
@@ -385,36 +426,35 @@ export function PropertyItemModal({ isOpen, onClose, initialData = null }) {
             )}
           </div>
 
-          {/* Modal Footer Actions */}
+          {/* Modal Footer Actions: Show Save/Cancel only when canEditParstock is true */}
           <div className="pt-4 border-t border-slate-200/80 flex items-center justify-end gap-2.5">
-            <Can
-              permission="Manage Property Parstock"
-              fallback={
+            {canEditParstock ? (
+              <>
                 <button
                   type="button"
                   onClick={handleClose}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition cursor-pointer"
                 >
-                  Close
+                  Cancel
                 </button>
-              }
-            >
+                <button
+                  type="submit"
+                  disabled={processing}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  {processing ? 'Saving...' : 'Save Par Stock'}
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
                 onClick={handleClose}
                 className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition cursor-pointer"
               >
-                Cancel
+                Close
               </button>
-              <button
-                type="submit"
-                disabled={processing}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 rounded-lg shadow-xs transition disabled:opacity-50 cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                {processing ? 'Saving...' : 'Save Par Stock'}
-              </button>
-            </Can>
+            )}
           </div>
         </form>
       </div>
