@@ -58,37 +58,33 @@ export default function Properties({ properties = [] }) {
 
   // Delete property and show toast promise + inline modal feedback
   const confirmDelete = () => {
-    if (!propertyToDelete) return;
-
-    setDeleteError('');
-    const targetName = propertyToDelete.name;
-    const targetId = propertyToDelete.id;
-
-    const deletePromise = new Promise((resolve, reject) => {
-      router.delete(`/settings/properties/${targetId}`, {
-        preserveScroll: true,
-        onStart: () => setIsDeleting(true),
-        onSuccess: () => {
-          setIsDeleteModalOpen(false);
-          setPropertyToDelete(null);
-          setDeleteError('');
-          resolve({ name: targetName });
-        },
-        onError: (errors) => {
-          const message = resolveDeleteError(errors);
-          setDeleteError(message);
-          reject(new Error(message));
-        },
-        onFinish: () => setIsDeleting(false),
+      if (!propertyToDelete) return;
+  
+      const deletedName = propertyToDelete.name;
+  
+      const deletePromise = new Promise((resolve, reject) => {
+        router.delete(route('properties.destroy', propertyToDelete.id), {
+          preserveScroll: true,
+          onStart: () => setIsDeleting(true),
+          onSuccess: () => {
+            setIsDeleteModalOpen(false);
+            setPropertyToDelete(null);
+            setTimeout(() => resolve({ name: deletedName }), 500);
+          },
+          onError: (errors) => {
+            reject(errors);
+          },
+          onFinish: () => setIsDeleting(false),
+        });
       });
-    });
-
-    toast.promise(deletePromise, {
-      loading: 'Deleting property...',
-      success: (data) => `Property "${data.name}" successfully deleted.`,
-      error: (err) => err?.message || 'Failed to delete property.',
-    });
-  };
+  
+      toast.promise(deletePromise, {
+        loading: 'Deleting property...',
+        success: (data) => `Property "${data.name}" successfully deleted.`,
+        error: 'Failed to delete property.',
+      });
+    };
+  
 
   // Filter properties by search query
   const filteredProperties = properties.filter((property) =>

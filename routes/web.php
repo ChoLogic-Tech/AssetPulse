@@ -1,7 +1,7 @@
 <?php
 
 use App\Http\Controllers\AssetUnitController;
-use App\Http\Controllers\BorrowingController;
+use App\Http\Controllers\BorrowController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\DashboardController;
@@ -68,7 +68,7 @@ Route::middleware('guest')->group(function () {
         if ($maintenanceEnabled) {
             $candidate = User::where($fieldType, $loginValue)->first();
 
-            $allowedRoleIds = [1,11];
+            $allowedRoleIds = [1, 11];
             $allowedEmails = array_map(
                 static fn (string $email): string => strtolower(trim($email)),
                 array_filter(explode(',', (string) config('app.maintenance_allowed_emails', '')))
@@ -116,7 +116,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Main dashboard
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
-    // Inventory monitor, stock-in, and property transaction routes
+    // Inventory monitor, stock-in, and transaction routes
     Route::prefix('inventory')->name('inventory.')->group(function () {
         // Warehouse views (renders Inventory/Warehouse/*)
         Route::get('/warehouse', [WarehouseController::class, 'index'])
@@ -130,18 +130,53 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/propertyinventory', [PropertyInventoryController::class, 'index'])
             ->name('propertyinventory');
         Route::get('/propertystockin', [PropertyStockInController::class, 'index'])
+            ->middleware('permission:View Property Stock-In')
             ->name('propertystockin.index');
 
         // Transaction views (renders Inventory/Transaction/*)
         Route::get('/inventoryadjustments', [InventoryAdjustmentController::class, 'index'])
             ->middleware('permission:View Inventory Adjustments')
             ->name('inventoryadjustments');
+        Route::get('/itemdeploymentsandborrowing', [DeploymentController::class, 'index'])
+            ->middleware('permission:View Item Deployments & Borrowing')
+            ->name('itemdeploymentsandborrowing');
     });
 
     // Inventory adjustment store action
     Route::post('/inventory-adjustments', [InventoryAdjustmentController::class, 'store'])
         ->middleware('permission:Manage Inventory Adjustments')
         ->name('inventory-adjustments.store');
+
+    // Deployment & Borrowing actions (single controller)
+    Route::prefix('deployments')->name('deployments.')->group(function () {
+        Route::post('/', [DeploymentController::class, 'store'])
+            ->middleware('permission:Manage Deployments')
+            ->name('store');
+        Route::put('/{deployment}', [DeploymentController::class, 'update'])
+            ->middleware('permission:Manage Deployments')
+            ->name('update');
+        Route::post('/{deployment}/return', [DeploymentController::class, 'returnItems'])
+            ->middleware('permission:Manage Deployments')
+            ->name('return');
+        Route::delete('/{deployment}', [DeploymentController::class, 'destroy'])
+            ->middleware('permission:Manage Deployments')
+            ->name('destroy');
+    });
+
+    Route::prefix('borrowings')->name('borrowings.')->group(function () {
+        Route::post('/', [BorrowController::class, 'store'])
+            ->middleware('permission:Manage Borrowings')
+            ->name('store');
+        Route::put('/{borrowing}', [BorrowController::class, 'update'])
+            ->middleware('permission:Manage Borrowings')
+            ->name('update');
+        Route::post('/{borrowing}/return', [BorrowController::class, 'returnItems'])
+            ->middleware('permission:Manage Borrowings')
+            ->name('return');
+        Route::delete('/{borrowing}', [BorrowController::class, 'destroy'])
+            ->middleware('permission:Manage Borrowings')
+            ->name('destroy');
+    });
 
     // Requisitions pages
     Route::prefix('requisitions')->name('requisitions.')->group(function () {
@@ -165,7 +200,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Master data pages
     Route::prefix('master-data')->name('master-data.')->group(function () {
-        Route::get('/itemmaster', [ItemMasterController::class, 'index'])  
+        Route::get('/itemmaster', [ItemMasterController::class, 'index'])
             ->middleware('permission:View Item Masterlist')
             ->name('item_masterlist.index');
         Route::get('/assetunits', [AssetUnitController::class, 'index'])
@@ -201,24 +236,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Settings pages & property CRUD actions
     Route::prefix('settings')->name('settings.')->group(function () {
-
-    // Apply permission middleware to the users index route
         Route::get('/users', [UserController::class, 'index'])
             ->middleware('permission:View Users')
             ->name('users.index');
 
-        // Apply permission middleware to the roles and permissions index route
         Route::get('/rolesandpermissions', [RoleController::class, 'index'])
             ->middleware('permission:View Roles and Permissions')
             ->name('roles.index');
 
-        // Apply permission middleware to the properties index route
         Route::get('/properties', [PropertyController::class, 'index'])
             ->middleware('permission:View Properties')
             ->name('properties.index');
 
-
-        // Toggle APP_MAINTENANCE_MODE (allowed for Super Admin or Manage Maintenance Mode)
         Route::put('/maintenance-mode', [MaintenanceModeController::class, 'update'])
             ->middleware('role_or_permission:Super Admin|Staff|Manage Maintenance Mode')
             ->name('maintenance-mode.update');
@@ -256,8 +285,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Property parstock update action
     Route::put('/propertyparstocks/{propertyInventoryId}', [PropertyInventoryController::class, 'updateParstock'])
-            ->middleware('permission:Manage Property Parstock')
-            ->name('propertyparstocks.update');
+        ->middleware('permission:Manage Property Parstock')
+        ->name('propertyparstocks.update');
 
     // Property stock-in CRUD actions
     Route::prefix('propertystockins')->name('propertystockins.')->group(function () {
@@ -316,7 +345,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     // Property CRUD actions
     Route::prefix('properties')->name('properties.')->group(function () {
-        // Apply permission middleware to the property CRUD actions
         Route::post('/', [PropertyController::class, 'store'])
             ->middleware('permission:Manage Properties')
             ->name('store');

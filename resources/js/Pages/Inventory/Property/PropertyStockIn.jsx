@@ -98,7 +98,6 @@ export default function PropertyStockIn({
       );
     });
   }, [propertyInventory, searchQuery, selectedPropertyFilter]);
-
   return (
     <AuthenticatedLayout pageTitle={['Inventory', 'Properties', 'Property Stock-In']}>
       <Head title="Property Stock-In" />
