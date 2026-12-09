@@ -25,6 +25,7 @@ const STATUS_BADGE_STYLES = {
   'In Property (In Use)': 'bg-amber-50 text-amber-700 border-emerald-200',
   'Partially Returned': 'bg-sky-50 text-sky-700 border-sky-200',
   Returned: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Damage: 'bg-rose-50 text-rose-700 border-rose-200',
   Cancelled: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
@@ -246,6 +247,7 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
     const parentStatusLower = String(rec.status ?? '').trim().toLowerCase();
     const isParentCancelled = parentStatusLower === 'cancelled';
     const isParentDeployed = parentStatusLower === 'deployed';
+    const isBorrowing = rec.record_type === 'Borrowing';
     const hasActiveDeployment = Boolean(rec.has_active_deployment ?? false);
     const isCurrentlyDeployed = Boolean(rec.is_currently_deployed ?? hasActiveDeployment);
     const activeDeploymentRef = rec.active_deployment_ref ?? null;
@@ -257,20 +259,22 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
         const unitId = line.asset_unit_id || unit?.id || null;
         const serialNo = line.serial_number || unit?.serial_number || null;
         const unitStatus =
+          line.line_unit_status ??
           line.unit_status ??
           line.asset_status ??
           unit?.status ??
-          rec.unit_status ??
-          rec.asset_status ??
+          (isBorrowing ? null : rec.unit_status ?? rec.asset_status) ??
           null;
-        const lineHasActiveDeployment = Boolean(
-          line.has_active_deployment ?? hasActiveDeployment
-        );
-        const lineIsCurrentlyDeployed = Boolean(
-          line.is_currently_deployed ?? lineHasActiveDeployment
-        );
-        const lineActiveDeploymentRef =
-          line.active_deployment_ref ?? activeDeploymentRef;
+        // Use per-line deployment flags on Borrowing rows so one deployed unit only blocks its own row.
+        const lineHasActiveDeployment = isBorrowing
+          ? Boolean(line.line_has_active_deployment ?? line.has_active_deployment ?? false)
+          : Boolean(line.has_active_deployment ?? hasActiveDeployment);
+        const lineIsCurrentlyDeployed = isBorrowing
+          ? Boolean(line.line_is_currently_deployed ?? line.is_currently_deployed ?? lineHasActiveDeployment)
+          : Boolean(line.is_currently_deployed ?? lineHasActiveDeployment);
+        const lineActiveDeploymentRef = isBorrowing
+          ? (line.line_active_deployment_ref ?? line.active_deployment_ref ?? null)
+          : (line.active_deployment_ref ?? activeDeploymentRef);
         // Reflect parent status changes on child lines when the deployment is cancelled or deployed.
         const lineStatus = isParentCancelled
           ? 'Cancelled'
@@ -617,6 +621,18 @@ export default function ItemDeploymentsAndBorrowing({
     const lineItemId = targetRow.deployment_item_id || null;
     const payload = {
       ...(targetRow.remarks !== undefined ? { remarks: targetRow.remarks } : {}),
+      ...(targetRow.return_condition !== undefined
+        ? { return_condition: targetRow.return_condition }
+        : {}),
+      ...(targetRow.damage_remarks !== undefined
+        ? { damage_remarks: targetRow.damage_remarks }
+        : {}),
+      ...(targetRow.replacement_serial_number !== undefined
+        ? { replacement_serial_number: targetRow.replacement_serial_number }
+        : {}),
+      ...(targetRow.replacement_qty !== undefined
+        ? { replacement_qty: targetRow.replacement_qty }
+        : {}),
       ...(lineItemId
         ? {
             items: [
@@ -702,6 +718,7 @@ export default function ItemDeploymentsAndBorrowing({
             <option value="Borrowed">Borrowed</option>
             <option value="Partially Returned">Partially Returned</option>
             <option value="Returned">Returned</option>
+            <option value="Damage">Damage</option>
             <option value="Cancelled">Cancelled</option>
           </select>
         </div>

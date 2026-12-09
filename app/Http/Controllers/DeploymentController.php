@@ -73,7 +73,7 @@ class DeploymentController extends Controller
         $latestActors = BorrowController::getLatestAuditActors($recordIds);
         $actionActorsByRecord = $this->resolveActionActorsByRecord($recordIds);
 
-        // Track active deployed units (by ID and serial) and items so borrowing records detect active deployments.
+        // Track active deployed units (by ID and serial) and items so borrowing lines detect active deployments per unit.
         $activeDeployedByUnit = [];
         $activeDeployedBySerial = [];
         $activeDeployedByItem = [];
@@ -157,6 +157,7 @@ class DeploymentController extends Controller
             $blockingDeploymentRef = null;
             $unitCurrentlyDeployed = false;
 
+            // Evaluate active deployment per borrow line so deploying one serial does not block sibling serials.
             if (strcasecmp((string) ($rec->record_type ?? ''), 'Borrowing') === 0) {
                 foreach ($rec->items ?? [] as $borrowLine) {
                     $unitId = ! empty($borrowLine->asset_unit_id) ? (int) $borrowLine->asset_unit_id : null;
@@ -165,34 +166,36 @@ class DeploymentController extends Controller
                     $liveUnitStatus = strtolower(trim((string) ($borrowLine->assetUnit?->status ?? '')));
                     $liveUnitHasLocation = ! empty($borrowLine->assetUnit?->location_id);
 
+                    $lineRef = null;
+                    $lineDeployed = false;
+
                     if (
                         str_starts_with($liveUnitStatus, 'deployed')
                         || str_contains($liveUnitStatus, 'in use')
                         || (str_contains($liveUnitStatus, 'borrowed') && $liveUnitHasLocation)
                     ) {
-                        $unitCurrentlyDeployed = true;
-                        if ($rec->unit_status === null && $borrowLine->assetUnit?->status) {
-                            $rec->unit_status = $borrowLine->assetUnit->status;
-                            $rec->asset_status = $borrowLine->assetUnit->status;
-                        }
+                        $lineDeployed = true;
                     }
 
                     if ($unitId !== null && isset($activeDeployedByUnit[$unitId])) {
-                        $blockingDeploymentRef = $activeDeployedByUnit[$unitId];
-                        $unitCurrentlyDeployed = true;
-                        break;
+                        $lineRef = $activeDeployedByUnit[$unitId];
+                        $lineDeployed = true;
+                    } elseif ($serialKey !== '' && isset($activeDeployedBySerial[$serialKey])) {
+                        $lineRef = $activeDeployedBySerial[$serialKey];
+                        $lineDeployed = true;
+                    } elseif ($unitId === null && $serialKey === '' && $lineItemId !== null && isset($activeDeployedByItem[$lineItemId])) {
+                        $lineRef = $activeDeployedByItem[$lineItemId];
+                        $lineDeployed = true;
                     }
 
-                    if ($serialKey !== '' && isset($activeDeployedBySerial[$serialKey])) {
-                        $blockingDeploymentRef = $activeDeployedBySerial[$serialKey];
-                        $unitCurrentlyDeployed = true;
-                        break;
-                    }
+                    $borrowLine->setAttribute('line_has_active_deployment', $lineRef !== null || $lineDeployed);
+                    $borrowLine->setAttribute('line_is_currently_deployed', $lineRef !== null || $lineDeployed);
+                    $borrowLine->setAttribute('line_active_deployment_ref', $lineRef);
+                    $borrowLine->setAttribute('line_unit_status', $borrowLine->assetUnit?->status ?? null);
 
-                    if ($unitId === null && $serialKey === '' && $lineItemId !== null && isset($activeDeployedByItem[$lineItemId])) {
-                        $blockingDeploymentRef = $activeDeployedByItem[$lineItemId];
-                        $unitCurrentlyDeployed = true;
-                        break;
+                    if ($firstLine && (int) $borrowLine->id === (int) $firstLine->id) {
+                        $blockingDeploymentRef = $lineRef;
+                        $unitCurrentlyDeployed = $lineDeployed;
                     }
                 }
             }
@@ -335,9 +338,9 @@ class DeploymentController extends Controller
                     'returned_qty' => (int) $line->returned_qty,
                     'remaining_qty' => $remaining,
                     'status' => $rec->status,
-                    'has_active_deployment' => (bool) ($rec->has_active_deployment ?? false),
-                    'is_currently_deployed' => (bool) ($rec->is_currently_deployed ?? false),
-                    'active_deployment_ref' => $rec->active_deployment_ref ?? null,
+                    'has_active_deployment' => (bool) ($line->line_has_active_deployment ?? $rec->has_active_deployment ?? false),
+                    'is_currently_deployed' => (bool) ($line->line_is_currently_deployed ?? $rec->is_currently_deployed ?? false),
+                    'active_deployment_ref' => $line->line_active_deployment_ref ?? $rec->active_deployment_ref ?? null,
                 ];
             }
         }
@@ -635,6 +638,17 @@ class DeploymentController extends Controller
             }
         }
 
+        // Once a borrowing record is approved/borrowed, cancellation is no longer allowed.
+        if (
+            strcasecmp((string) ($deployment->record_type ?? ''), 'Borrowing') === 0
+            && (string) $validated['status'] === 'Cancelled'
+            && (string) $deployment->status !== 'Pending'
+        ) {
+            return back()->withErrors([
+                'status' => 'Approved borrowing records can no longer be cancelled.',
+            ]);
+        }
+
         DB::transaction(function () use ($deployment, $validated, $nextPropertyId, $nextLocationId, $user) {
             $deployment->load('items');
             $oldStatus = (string) $deployment->status;
@@ -875,11 +889,15 @@ class DeploymentController extends Controller
                             'status' => $nextStatus === 'Approved' ? 'Borrowed' : $nextStatus,
                         ]);
                     } elseif ($nextStatus === 'Returned') {
-                        $assetUnit->update([
-                            'property_id' => $nextPropertyId,
-                            'location_id' => null,
-                            'status' => ! empty($nextPropertyId) ? 'In Property' : 'Available',
-                        ]);
+                        // Preserve Damage/Defective status recorded during a damaged-replacement return.
+                        $currentUnitStatusLower = strtolower(trim((string) ($assetUnit->status ?? '')));
+                        if (! in_array($currentUnitStatusLower, ['damage', 'damaged', 'defective'], true)) {
+                            $assetUnit->update([
+                                'property_id' => $nextPropertyId,
+                                'location_id' => null,
+                                'status' => ! empty($nextPropertyId) ? 'In Property' : 'Available',
+                            ]);
+                        }
                     }
                 }
             }
@@ -928,11 +946,16 @@ class DeploymentController extends Controller
         return redirect()->back()->with('success', 'Record updated successfully.');
     }
 
-    // Process full or partial returns for deployed items and restore stock/unit status.
+    // Process full or partial returns (and damaged-item replacements for borrowings) and sync stock/unit status.
     public function returnItems(Request $request, ItemDeployment $deployment)
     {
         $validated = $request->validate([
             'returned_at' => ['nullable', 'date'],
+            'remarks' => ['nullable', 'string'],
+            'return_condition' => ['nullable', Rule::in(['normal', 'damaged_replacement'])],
+            'damage_remarks' => ['nullable', 'string'],
+            'replacement_serial_number' => ['nullable', 'string', 'max:100'],
+            'replacement_qty' => ['nullable', 'integer', 'min:1'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer', 'exists:item_deployment_items,id'],
             'items.*.return_qty' => ['required', 'integer', 'min:1'],
@@ -940,7 +963,8 @@ class DeploymentController extends Controller
 
         $user = $request->user() ?? Auth::user();
         $deploymentPropertyId = $deployment->property_id !== null ? (int) $deployment->property_id : null;
-        $requestorPropertyId = strcasecmp((string) ($deployment->record_type ?? ''), 'Borrowing') === 0
+        $isBorrowingRecord = strcasecmp((string) ($deployment->record_type ?? ''), 'Borrowing') === 0;
+        $requestorPropertyId = $isBorrowingRecord
             ? ($this->extractRequestorPropertyId((string) ($deployment->remarks ?? ''))
                 ?? ($deployment->location?->property_id !== null ? (int) $deployment->location->property_id : null)
                 ?? ($deployment->deployedBy?->property_id !== null ? (int) $deployment->deployedBy->property_id : null))
@@ -950,7 +974,14 @@ class DeploymentController extends Controller
             && $user?->property_id !== null
             && (int) $user->property_id === $requestorPropertyId;
 
-        if (! $isAuthorizedRequestor) {
+        // Once a borrowing record is active/approved, only the borrowing/requestor side may return it.
+        if ($isBorrowingRecord) {
+            if (! $isAuthorizedRequestor) {
+                return back()->withErrors([
+                    'return' => 'Only the borrowing side can process the return for this borrowing record.',
+                ]);
+            }
+        } elseif (! $isAuthorizedRequestor) {
             if ($errorResponse = $this->authorizePropertyScope($user, $deploymentPropertyId)) {
                 return $errorResponse;
             }
@@ -960,6 +991,15 @@ class DeploymentController extends Controller
             $deployment->load('items.assetUnit');
             $itemsById = $deployment->items->keyBy('id');
             $isBorrowingRecord = strcasecmp((string) ($deployment->record_type ?? ''), 'Borrowing') === 0;
+
+            // Only allow damaged replacement returns on Borrowing records.
+            $returnCondition = ($isBorrowingRecord && ($validated['return_condition'] ?? 'normal') === 'damaged_replacement')
+                ? 'damaged_replacement'
+                : 'normal';
+            $damageRemarks = trim((string) ($validated['damage_remarks'] ?? ''));
+            $replacementSerial = trim((string) ($validated['replacement_serial_number'] ?? ''));
+            $replacementQtyInput = max(1, (int) ($validated['replacement_qty'] ?? 1));
+
             $remarksStr = (string) ($deployment->remarks ?? '');
             $remarksLower = strtolower($remarksStr);
             $hasBorrowingMetadata = $isBorrowingRecord
@@ -987,7 +1027,8 @@ class DeploymentController extends Controller
                     })
                     ->exists();
 
-                $isBorrowedItem = $hasBorrowingMetadata
+                $isBorrowedItem = $isBorrowingRecord
+                    || $hasBorrowingMetadata
                     || $hasMatchingBorrowRecord
                     || str_contains($unitStatusLower, 'borrow');
 
@@ -1002,6 +1043,13 @@ class DeploymentController extends Controller
                 if ($isBorrowedItem && $isCurrentlyDeployed) {
                     throw ValidationException::withMessages([
                         "items.$index.return_qty" => 'The borrowed item is still deployed. Please cancel the deployment first.',
+                    ]);
+                }
+
+                // Require a replacement serial number when replacing a serialized borrowed unit.
+                if ($returnCondition === 'damaged_replacement' && ! empty($line->asset_unit_id) && $replacementSerial === '') {
+                    throw ValidationException::withMessages([
+                        'replacement_serial_number' => 'Please enter the replacement serial number for the damaged borrowed unit.',
                     ]);
                 }
             }
@@ -1022,62 +1070,141 @@ class DeploymentController extends Controller
                 }
 
                 $line->increment('returned_qty', $returnQty);
-
-                if ($deploymentPropertyId === null) {
-                    $mainStock = MainInventory::where('item_id', $line->item_id)
-                        ->lockForUpdate()
-                        ->first();
-
-                    if ($mainStock) {
-                        $mainStock->update([
-                            'qty' => (int) ($mainStock->qty ?? 0) + $returnQty,
-                            'stockout' => max(0, (int) ($mainStock->stockout ?? 0) - $returnQty),
-                            'last_updated' => now(),
-                        ]);
-                    }
-                } else {
-                    $propStock = Property_inventory::where('property_id', $deploymentPropertyId)
-                        ->where('item_id', $line->item_id)
-                        ->lockForUpdate()
-                        ->first();
-
-                    if ($propStock) {
-                        $propStock->update([
-                            'qty' => (int) ($propStock->qty ?? 0) + $returnQty,
-                            'last_updated' => now(),
-                        ]);
-                    }
-                }
-
                 $line->refresh();
-                if (! empty($line->asset_unit_id)) {
-                    $unit = AssetUnits::where('id', (int) $line->asset_unit_id)
-                        ->lockForUpdate()
-                        ->first();
 
-                    if ($unit) {
-                        $unitStatusLower = strtolower(trim((string) ($unit->status ?? '')));
-                        $isBorrowedUnit = isset($borrowedLineIds[(int) $line->id])
-                            || str_contains($unitStatusLower, 'borrow');
+                $lenderPropertyId = $this->resolveLenderPropertyId(
+                    $deployment,
+                    ! empty($line->asset_unit_id) ? (int) $line->asset_unit_id : null,
+                    $deploymentPropertyId
+                );
 
-                        if ($isBorrowedUnit) {
-                            $lenderPropertyId = $this->resolveLenderPropertyId(
-                                $deployment,
-                                (int) $line->asset_unit_id,
-                                $deploymentPropertyId
-                            );
+                if ($returnCondition === 'damaged_replacement') {
+                    if (! empty($line->asset_unit_id)) {
+                        // Mark original damaged borrowed unit as Damage under the lender property with location cleared.
+                        $borrowedUnit = AssetUnits::where('id', (int) $line->asset_unit_id)
+                            ->lockForUpdate()
+                            ->first();
 
-                            $unit->update([
+                        if ($borrowedUnit) {
+                            $borrowedUnit->update([
+                                'status' => 'Damage',
                                 'property_id' => $lenderPropertyId,
                                 'location_id' => null,
-                                'status' => 'Borrowed',
                             ]);
-                        } elseif ((int) $line->returned_qty >= (int) $line->quantity) {
-                            $unit->update([
-                                'property_id' => $deploymentPropertyId,
+                        }
+                    }
+
+                    if ($replacementSerial !== '') {
+                        // Link or create the replacement serial unit under the lender property as available.
+                        $replacementUnit = AssetUnits::whereRaw('LOWER(TRIM(serial_number)) = ?', [
+                            mb_strtolower($replacementSerial),
+                        ])->lockForUpdate()->first();
+
+                        if ($replacementUnit) {
+                            $replacementUnit->update([
+                                'item_id' => $line->item_id,
+                                'property_id' => $lenderPropertyId,
                                 'location_id' => null,
-                                'status' => $deploymentPropertyId !== null ? 'In Property' : 'Available',
+                                'status' => 'In Property',
                             ]);
+                        } else {
+                            AssetUnits::create([
+                                'item_id' => $line->item_id,
+                                'serial_number' => $replacementSerial,
+                                'property_id' => $lenderPropertyId,
+                                'location_id' => null,
+                                'status' => 'In Property',
+                                'date_received' => now(),
+                            ]);
+                        }
+                    } elseif (empty($line->asset_unit_id)) {
+                        // For non-serialized items, add the replacement quantity without counting the damaged unit as usable stock.
+                        $qtyToAdd = max(1, (int) ($validated['replacement_qty'] ?? $replacementQtyInput));
+
+                        if ($lenderPropertyId === null) {
+                            $mainStock = MainInventory::where('item_id', $line->item_id)
+                                ->lockForUpdate()
+                                ->first();
+
+                            if ($mainStock) {
+                                $mainStock->update([
+                                    'qty' => (int) ($mainStock->qty ?? 0) + $qtyToAdd,
+                                    'last_updated' => now(),
+                                ]);
+                            }
+                        } else {
+                            $propStock = Property_inventory::where('property_id', $lenderPropertyId)
+                                ->where('item_id', $line->item_id)
+                                ->lockForUpdate()
+                                ->first();
+
+                            if ($propStock) {
+                                $propStock->update([
+                                    'qty' => (int) ($propStock->qty ?? 0) + $qtyToAdd,
+                                    'last_updated' => now(),
+                                ]);
+                            } else {
+                                Property_inventory::create([
+                                    'property_id' => $lenderPropertyId,
+                                    'item_id' => $line->item_id,
+                                    'qty' => $qtyToAdd,
+                                    'last_updated' => now(),
+                                ]);
+                            }
+                        }
+                    }
+                } else {
+                    // Preserve existing normal return stock and asset unit updates.
+                    if ($deploymentPropertyId === null) {
+                        $mainStock = MainInventory::where('item_id', $line->item_id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($mainStock) {
+                            $mainStock->update([
+                                'qty' => (int) ($mainStock->qty ?? 0) + $returnQty,
+                                'stockout' => max(0, (int) ($mainStock->stockout ?? 0) - $returnQty),
+                                'last_updated' => now(),
+                            ]);
+                        }
+                    } else {
+                        $propStock = Property_inventory::where('property_id', $deploymentPropertyId)
+                            ->where('item_id', $line->item_id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($propStock) {
+                            $propStock->update([
+                                'qty' => (int) ($propStock->qty ?? 0) + $returnQty,
+                                'last_updated' => now(),
+                            ]);
+                        }
+                    }
+
+                    if (! empty($line->asset_unit_id)) {
+                        $unit = AssetUnits::where('id', (int) $line->asset_unit_id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($unit) {
+                            $unitStatusLower = strtolower(trim((string) ($unit->status ?? '')));
+                            $isBorrowedUnit = isset($borrowedLineIds[(int) $line->id])
+                                || $isBorrowingRecord
+                                || str_contains($unitStatusLower, 'borrow');
+
+                            if ($isBorrowedUnit) {
+                                $unit->update([
+                                    'property_id' => $lenderPropertyId,
+                                    'location_id' => null,
+                                    'status' => 'Borrowed',
+                                ]);
+                            } elseif ((int) $line->returned_qty >= (int) $line->quantity) {
+                                $unit->update([
+                                    'property_id' => $deploymentPropertyId,
+                                    'location_id' => null,
+                                    'status' => $deploymentPropertyId !== null ? 'In Property' : 'Available',
+                                ]);
+                            }
                         }
                     }
                 }
@@ -1091,6 +1218,22 @@ class DeploymentController extends Controller
                 fn ($line) => (int) $line->returned_qty > 0
             );
 
+            $remarks = array_key_exists('remarks', $validated)
+                ? $validated['remarks']
+                : $deployment->remarks;
+
+            // Append damaged replacement details to remarks while keeping existing remarks intact.
+            if ($returnCondition === 'damaged_replacement') {
+                $firstLine = $deployment->items->firstWhere('id', $validated['items'][0]['id'] ?? null);
+                $replacementNote = (! empty($firstLine?->asset_unit_id) || $replacementSerial !== '')
+                    ? "[Damaged Replacement] Replaced with SN: {$replacementSerial}"
+                    : "[Damaged Replacement] Replacement qty: {$replacementQtyInput}";
+                if ($damageRemarks !== '') {
+                    $replacementNote .= " — Damage: {$damageRemarks}";
+                }
+                $remarks = trim(($remarks ? $remarks . "\n" : '') . $replacementNote);
+            }
+
             $deployment->update([
                 'status' => $allReturned
                     ? 'Returned'
@@ -1098,10 +1241,11 @@ class DeploymentController extends Controller
                 'returned_at' => $allReturned
                     ? ($validated['returned_at'] ?? now())
                     : $deployment->returned_at,
+                'remarks' => $remarks,
             ]);
 
             $recordLabel = strtolower($deployment->record_type ?: 'deployment');
-            $propertyName = $this->resolvePropertyName($deploymentPropertyId);
+            $propertyName = $this->resolvePropertyName($lenderPropertyId ?? $deploymentPropertyId);
             $returnedLinesSummary = $this->formatLineItemsSummary(
                 collect($validated['items'])
                     ->map(function ($payloadLine) use ($itemsById) {
@@ -1120,17 +1264,29 @@ class DeploymentController extends Controller
                     ->all()
             );
 
-            $this->writeAuditLog(
-                actionType: 'Item Returned',
-                recordId: (int) $deployment->id,
-                description: sprintf(
+            $auditDescription = $returnCondition === 'damaged_replacement'
+                ? sprintf(
+                    'Replaced & returned damaged %s on %s %s to %s (%s)%s',
+                    $returnedLinesSummary,
+                    $recordLabel,
+                    $deployment->reference_no,
+                    $propertyName,
+                    ! empty($replacementSerial) ? "Replacement SN: {$replacementSerial}" : "Replacement Qty: {$replacementQtyInput}",
+                    $damageRemarks !== '' ? " — Damage: {$damageRemarks}" : ''
+                )
+                : sprintf(
                     'Returned %s to %s for %s %s, now %s',
                     $returnedLinesSummary,
                     $propertyName,
                     $recordLabel,
                     $deployment->reference_no,
                     $deployment->status
-                ),
+                );
+
+            $this->writeAuditLog(
+                actionType: $returnCondition === 'damaged_replacement' ? 'Damaged Item Replaced' : 'Item Returned',
+                recordId: (int) $deployment->id,
+                description: $auditDescription,
                 userId: $user?->id
             );
         });
