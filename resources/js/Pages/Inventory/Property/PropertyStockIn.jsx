@@ -59,6 +59,10 @@ export default function PropertyStockIn({
   stockIns = { data: [] },
   items = [],
   assetUnits = [],
+  softwareLicenses = [],
+  stockedLicenseIds = [],
+  stockedLicenseKeys = [],
+  existingWarrantyByItem = {},
   suppliers = [],
   properties = [],
   locations = [],
@@ -98,6 +102,7 @@ export default function PropertyStockIn({
       );
     });
   }, [propertyInventory, searchQuery, selectedPropertyFilter]);
+
   return (
     <AuthenticatedLayout pageTitle={['Inventory', 'Properties', 'Property Stock-In']}>
       <Head title="Property Stock-In" />
@@ -122,7 +127,7 @@ export default function PropertyStockIn({
               <Plus className="w-4 h-4" />
               New Property Stock-In
             </button>
-        </Can>
+          </Can>
         </div>
 
         {/* Search input and property filter dropdown */}
@@ -228,13 +233,17 @@ export default function PropertyStockIn({
           </div>
         </div>
 
-        {/* Pass defaultPropertyId so the modal locks to the user's assigned property */}
+        {/* Pass property ID, software licenses, stocked license filters, and warranty map into the stock-in modal */}
         <PropertyStockInModal
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
           defaultPropertyId={userPropertyId}
           items={items}
           assetUnits={assetUnits}
+          softwareLicenses={softwareLicenses}
+          stockedLicenseIds={stockedLicenseIds}
+          stockedLicenseKeys={stockedLicenseKeys}
+          existingWarrantyByItem={existingWarrantyByItem}
           suppliers={suppliers}
           properties={properties}
           locations={locations}

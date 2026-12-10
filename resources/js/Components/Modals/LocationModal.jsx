@@ -41,28 +41,36 @@ function getPropertyCode(property) {
   return matchedKey ? PROPERTY_CODES[matchedKey] : '';
 }
 
-// Replaces or applies a property prefix on the location name
-function applyPropertyPrefix(currentName, nextCode, previousCode = '') {
+// Strips any known property prefix from a stored location name so only the room name is edited
+function stripPropertyPrefix(rawName, extraCodes = []) {
   const codesToStrip = Array.from(
-    new Set([previousCode, ...KNOWN_CODES].filter(Boolean))
+    new Set([...extraCodes, ...KNOWN_CODES].filter(Boolean))
   );
 
-  let baseName = String(currentName ?? '').trimStart();
+  let cleaned = String(rawName ?? '').trimStart();
 
   for (const code of codesToStrip) {
     const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const prefixRegex = new RegExp(`^${escaped}(\\s*[-–:]\\s*|\\s+)`, 'i');
-    if (prefixRegex.test(baseName)) {
-      baseName = baseName.replace(prefixRegex, '').trimStart();
+    if (prefixRegex.test(cleaned)) {
+      cleaned = cleaned.replace(prefixRegex, '').trimStart();
       break;
     }
   }
 
-  if (!nextCode) {
-    return baseName;
+  return cleaned;
+}
+
+// Combines a property code and room/location name into the final stored name
+function buildLocationName(prefixCode, roomName) {
+  const trimmedRoom = String(roomName ?? '').trim();
+  const cleanRoom = stripPropertyPrefix(trimmedRoom, prefixCode ? [prefixCode] : []);
+
+  if (!prefixCode) {
+    return cleanRoom;
   }
 
-  return baseName ? `${nextCode} - ${baseName}` : `${nextCode} - `;
+  return cleanRoom ? `${prefixCode} - ${cleanRoom}` : `${prefixCode} -`;
 }
 
 // Searchable dropdown for selecting a property or branch
@@ -88,7 +96,6 @@ function ScrollablePropertyDropdown({
     return String(p.name ?? '').toLowerCase().includes(q);
   });
 
-  // Closes dropdown on outside click or Escape, and focuses search input on open
   useEffect(() => {
     if (!isOpen) return;
 
@@ -232,9 +239,9 @@ export function LocationModal({
   const { auth } = usePage().props;
   const isEdit = mode === 'edit';
   const isView = mode === 'view';
-  const lastCodeRef = useRef('');
   const activeToastIdRef = useRef(null);
   const isMountedRef = useRef(true);
+  const [roomName, setRoomName] = useState('');
 
   const resolvedUserPropertyId =
     userPropertyId !== '' && userPropertyId !== null && userPropertyId !== undefined
@@ -243,12 +250,18 @@ export function LocationModal({
       ? String(auth.user.property_id)
       : '';
 
-  const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
-    name: '',
-    property_id: '',
-  });
+  const { data, setData, post, put, processing, errors, reset, clearErrors, transform } =
+    useForm({
+      name: '',
+      property_id: '',
+    });
 
-  // Dismisses active toast so unauthorized (403) requests do not show error toasts
+  const propertyList = Array.isArray(properties) ? properties : [];
+  const selectedProperty = propertyList.find(
+    (p) => String(p.id) === String(data.property_id)
+  );
+  const propertyPrefix = getPropertyCode(selectedProperty);
+
   const dismissActiveToast = () => {
     if (activeToastIdRef.current !== null) {
       toast.dismiss(activeToastIdRef.current);
@@ -256,7 +269,6 @@ export function LocationModal({
     }
   };
 
-  // Listens for 403 invalid responses and cleans up toasts on unmount
   useEffect(() => {
     isMountedRef.current = true;
 
@@ -273,12 +285,9 @@ export function LocationModal({
     };
   }, []);
 
-  // Initializes form values and default property prefix when modal opens
   useEffect(() => {
     if (!isOpen) return;
     clearErrors();
-
-    const propertyList = Array.isArray(properties) ? properties : [];
 
     if ((isEdit || isView) && initialData) {
       const initialPropId =
@@ -288,10 +297,15 @@ export function LocationModal({
           ? resolvedUserPropertyId
           : '';
       const matchedProperty = propertyList.find((p) => String(p.id) === initialPropId);
+      const matchedCode = getPropertyCode(matchedProperty);
+      const cleanedRoom = stripPropertyPrefix(
+        initialData.name ?? '',
+        matchedCode ? [matchedCode] : []
+      );
 
-      lastCodeRef.current = getPropertyCode(matchedProperty);
+      setRoomName(cleanedRoom);
       setData({
-        name: initialData.name ?? '',
+        name: buildLocationName(matchedCode, cleanedRoom),
         property_id: initialPropId,
       });
     } else {
@@ -300,10 +314,10 @@ export function LocationModal({
         (p) => String(p.id) === String(defaultPropertyId)
       );
       const defaultCode = getPropertyCode(defaultProperty);
-      lastCodeRef.current = defaultCode;
 
+      setRoomName('');
       setData({
-        name: defaultCode ? `${defaultCode} - ` : '',
+        name: buildLocationName(defaultCode, ''),
         property_id: defaultPropertyId,
       });
     }
@@ -318,29 +332,51 @@ export function LocationModal({
     }
   };
 
-  // Updates property and syncs prefix in create mode
   const handlePropertySelect = (nextPropertyId) => {
-    handleFieldChange('property_id', nextPropertyId);
-
-    if (isEdit || isView) return;
-
-    const nextProperty = properties.find(
+    const nextProperty = propertyList.find(
       (p) => String(p.id) === String(nextPropertyId)
     );
     const nextCode = getPropertyCode(nextProperty);
-    const nextName = applyPropertyPrefix(data.name, nextCode, lastCodeRef.current);
+    const cleanedRoom = stripPropertyPrefix(
+      roomName,
+      propertyPrefix ? [propertyPrefix] : []
+    );
 
-    lastCodeRef.current = nextCode;
-    setData('name', nextName);
+    setRoomName(cleanedRoom);
+    setData({
+      property_id: nextPropertyId,
+      name: buildLocationName(nextCode, cleanedRoom),
+    });
+
+    if (errors.property_id) {
+      clearErrors('property_id');
+    }
+    if (errors.name) {
+      clearErrors('name');
+    }
   };
 
-  // Submits create or update request
+  const handleRoomNameChange = (e) => {
+    const nextRoomValue = e.target.value;
+    setRoomName(nextRoomValue);
+    setData('name', buildLocationName(propertyPrefix, nextRoomValue));
+
+    if (errors.name) {
+      clearErrors('name');
+    }
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (isView || processing) return;
 
-    const locationName = data.name.trim();
+    const finalLocationName = buildLocationName(propertyPrefix, roomName);
     dismissActiveToast();
+
+    transform((currentData) => ({
+      ...currentData,
+      name: finalLocationName,
+    }));
 
     if (mode === 'create') {
       const toastId = toast.loading('Adding location...');
@@ -350,9 +386,12 @@ export function LocationModal({
         preserveScroll: true,
         onSuccess: () => {
           if (!isMountedRef.current) return;
+          setRoomName('');
           reset();
           onClose();
-          toast.success(`Location "${locationName}" successfully created.`, { id: toastId });
+          toast.success(`Location "${finalLocationName}" successfully created.`, {
+            id: toastId,
+          });
           activeToastIdRef.current = null;
         },
         onError: () => {
@@ -374,7 +413,9 @@ export function LocationModal({
         onSuccess: () => {
           if (!isMountedRef.current) return;
           onClose();
-          toast.success(`Location "${locationName}" successfully updated.`, { id: toastId });
+          toast.success(`Location "${finalLocationName}" successfully updated.`, {
+            id: toastId,
+          });
           activeToastIdRef.current = null;
         },
         onError: () => {
@@ -471,18 +512,30 @@ export function LocationModal({
               <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
                 Location / Storage Room Name *
               </label>
-              <input
-                type="text"
-                value={data.name}
-                onChange={(e) => handleFieldChange('name', e.target.value)}
-                placeholder="e.g. Server Room, North Perimeter Gate, Housekeeping Closet"
-                className={`w-full px-3 py-2 text-sm border rounded-lg outline-none transition ${
+              <div
+                className={`flex items-stretch w-full border rounded-lg overflow-hidden transition bg-white ${
                   errors.name
-                    ? 'border-red-500 focus:ring-2 focus:ring-red-500/20'
-                    : 'border-slate-200 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600'
+                    ? 'border-red-500 focus-within:ring-2 focus-within:ring-red-500/20'
+                    : 'border-slate-200 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-600'
                 }`}
-                required
-              />
+              >
+                {propertyPrefix && (
+                  <span
+                    aria-hidden="true"
+                    className="px-3 py-2 text-sm font-medium text-slate-500 bg-slate-50 border-r border-slate-200 select-none shrink-0 flex items-center"
+                  >
+                    {propertyPrefix} -
+                  </span>
+                )}
+                <input
+                  type="text"
+                  value={roomName}
+                  onChange={handleRoomNameChange}
+                  placeholder="e.g. Server Room, North Perimeter Gate, Housekeeping Closet"
+                  className="w-full px-3 py-2 text-sm text-slate-800 bg-white outline-none"
+                  required
+                />
+              </div>
               {errors.name && (
                 <span className="text-xs text-rose-500 mt-1 block">{errors.name}</span>
               )}

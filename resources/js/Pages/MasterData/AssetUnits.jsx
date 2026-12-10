@@ -28,6 +28,8 @@ const STATUS_OPTIONS = [
   'Decommissioned',
 ];
 
+const EXPIRING_SOON_DAYS = 30;
+
 // Distinct badge and dot colors so every status stands out clearly in the table
 const STATUS_STYLES = {
   'In Warehouse': {
@@ -76,6 +78,75 @@ const DEFAULT_STATUS_STYLE = {
   badge: 'bg-slate-50 text-slate-700 border-slate-200',
   dot: 'bg-slate-400',
 };
+
+// Parses a date value into a local midnight Date object to avoid timezone drift
+function parseLocalDate(rawDate) {
+  if (!rawDate) return null;
+  const str = String(rawDate).trim();
+  const dateOnlyMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (dateOnlyMatch) {
+    const [y, m, d] = dateOnlyMatch[1].split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+}
+
+// Formats a date string cleanly for display
+function formatDisplayDate(rawDate) {
+  const localDate = parseLocalDate(rawDate);
+  if (!localDate) return '—';
+  return localDate.toLocaleDateString();
+}
+
+// Computes warranty state ('expired' | 'expiring_soon' | 'active' | 'none') and tag metadata
+function getWarrantyMeta(rawDate) {
+  const expDate = parseLocalDate(rawDate);
+  if (!expDate) {
+    return { state: 'none', label: null, dateClass: 'text-slate-400', badgeClass: '' };
+  }
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const msPerDay = 1000 * 60 * 60 * 24;
+  const diffDays = Math.round((expDate.getTime() - today.getTime()) / msPerDay);
+
+  // Expired for 1 day or more
+  if (diffDays < 0) {
+    return {
+      state: 'expired',
+      label: 'Out of Warranty',
+      dateClass: 'text-rose-700 font-semibold',
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    };
+  }
+
+  if (diffDays === 0) {
+    return {
+      state: 'expiring_soon',
+      label: 'Expiring Today',
+      dateClass: 'text-amber-700 font-semibold',
+      badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    };
+  }
+
+  if (diffDays <= EXPIRING_SOON_DAYS) {
+    return {
+      state: 'expiring_soon',
+      label: `Expiring in ${diffDays}d`,
+      dateClass: 'text-amber-700 font-semibold',
+      badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    };
+  }
+
+  return {
+    state: 'active',
+    label: null,
+    dateClass: 'text-slate-700 font-medium',
+    badgeClass: '',
+  };
+}
 
 // Normalize raw status and resolve property/room usage context for display
 function getDisplayStatus(asset) {
@@ -200,6 +271,7 @@ export default function AssetUnits({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPropertyFilter, setSelectedPropertyFilter] = useState(defaultUserPropertyId);
   const [selectedStatusFilter, setSelectedStatusFilter] = useState('');
+  const [selectedWarrantyFilter, setSelectedWarrantyFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
 
@@ -238,6 +310,11 @@ export default function AssetUnits({
     setCurrentPage(1);
   };
 
+  const handleWarrantyFilterChange = (e) => {
+    setSelectedWarrantyFilter(e.target.value);
+    setCurrentPage(1);
+  };
+
   const handlePerPageChange = (e) => {
     setPerPage(Number(e.target.value));
     setCurrentPage(1);
@@ -266,7 +343,7 @@ export default function AssetUnits({
     setIsModalOpen(false);
   };
 
-  // Filter records by search query, selected property dropdown, and status selection
+  // Filter records by search query, selected property dropdown, status selection, and warranty state
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredAssets = safeAssetUnits.filter((record) => {
     const skuValue = resolveAssetSku(record, safeSkus, safeItems);
@@ -288,7 +365,12 @@ export default function AssetUnits({
       ? canonicalStatus === selectedStatusFilter
       : true;
 
-    return matchesSearch && matchesProperty && matchesStatus;
+    const warrantyState = getWarrantyMeta(record.warranty_expiration).state;
+    const matchesWarranty = selectedWarrantyFilter
+      ? warrantyState === selectedWarrantyFilter
+      : true;
+
+    return matchesSearch && matchesProperty && matchesStatus && matchesWarranty;
   });
 
   // Pagination slice calculation
@@ -333,7 +415,7 @@ export default function AssetUnits({
           </Can>
         </div>
 
-        {/* Search, property filter, status filter, and page size bar */}
+        {/* Search, property filter, status filter, warranty filter, and page size bar */}
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col md:flex-row gap-3 justify-between items-center shadow-sm">
           <div className="relative w-full md:w-80">
             <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
@@ -375,6 +457,18 @@ export default function AssetUnits({
               ))}
             </select>
 
+            <select
+              value={selectedWarrantyFilter}
+              onChange={handleWarrantyFilterChange}
+              className="px-3 py-2 text-sm border border-slate-200 rounded-lg text-slate-600 bg-white outline-none focus:border-indigo-600"
+            >
+              <option value="">All Warranties</option>
+              <option value="expiring_soon">Expiring Soon ({EXPIRING_SOON_DAYS}d)</option>
+              <option value="expired">Expired</option>
+              <option value="active">Active Warranty</option>
+              <option value="none">No Warranty Date</option>
+            </select>
+
             <label className="inline-flex items-center gap-2 text-sm text-slate-500 font-medium pl-1">
               <span>Show</span>
               <select
@@ -402,6 +496,7 @@ export default function AssetUnits({
                   <th className="py-3.5 px-4">Current Custody</th>
                   <th className="py-3.5 px-4">Status</th>
                   <th className="py-3.5 px-4">Date Received</th>
+                  <th className="py-3.5 px-4">Warranty Expiration</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -410,6 +505,7 @@ export default function AssetUnits({
                   paginatedAssets.map((asset) => {
                     const displayStatus = getDisplayStatus(asset);
                     const statusStyle = getStatusStyle(displayStatus);
+                    const warrantyMeta = getWarrantyMeta(asset.warranty_expiration);
                     const skuValue = resolveAssetSku(asset, safeSkus, safeItems);
                     const brandValue = asset.brand_name ?? asset.brand;
                     const modelValue = asset.model_name ?? asset.model;
@@ -459,9 +555,19 @@ export default function AssetUnits({
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-xs text-slate-400">
-                          {asset.date_received
-                            ? new Date(asset.date_received).toLocaleDateString()
-                            : '—'}
+                          {formatDisplayDate(asset.date_received)}
+                        </td>
+                        <td className="py-3.5 px-4 text-xs">
+                          <div className={warrantyMeta.dateClass}>
+                            {formatDisplayDate(asset.warranty_expiration)}
+                          </div>
+                          {warrantyMeta.label && (
+                            <span
+                              className={`mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${warrantyMeta.badgeClass}`}
+                            >
+                              {warrantyMeta.label}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center gap-1">
@@ -492,7 +598,7 @@ export default function AssetUnits({
                   })
                 ) : (
                   <tr>
-                    <td colSpan="6" className="py-8 text-center text-slate-400 text-sm">
+                    <td colSpan="7" className="py-8 text-center text-slate-400 text-sm">
                       No serialized assets found matching criteria.
                     </td>
                   </tr>

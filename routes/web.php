@@ -17,6 +17,7 @@ use App\Http\Controllers\PropertyInventoryController;
 use App\Http\Controllers\PropertyStockInController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\SkuController;
+use App\Http\Controllers\SoftwareLicenseController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\UomController;
 use App\Http\Controllers\UserController;
@@ -206,6 +207,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/assetunits', [AssetUnitController::class, 'index'])
             ->middleware('permission:View Asset Units')
             ->name('assetunits.index');
+        Route::get('/softwarelicenses', [SoftwareLicenseController::class, 'index'])
+            ->middleware('permission:View Software Licenses')
+            ->name('softwarelicenses.index');
         Route::get('/skus', [SkuController::class, 'index'])
             ->middleware('permission:View SKUs')
             ->name('skus.index');
@@ -383,6 +387,16 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/{assetunit}', [AssetUnitController::class, 'destroy'])
             ->middleware('permission:Manage Asset Units')
             ->name('destroy');
+    });
+
+    // Software subscriptions / multi-seat licenses CRUD actions
+    Route::prefix('softwarelicenses')->name('softwarelicenses.')->group(function () {
+        Route::post('/', [SoftwareLicenseController::class, 'store'])
+            ->middleware('permission:Manage Software Licenses')
+            ->name('store');
+        Route::put('/{id}', [SoftwareLicenseController::class, 'update'])
+            ->middleware('permission:Manage Software Licenses')
+            ->name('update');
     });
 
     // SKU CRUD actions

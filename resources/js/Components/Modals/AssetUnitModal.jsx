@@ -8,6 +8,7 @@ import {
   Cpu,
   MapPin,
   Search,
+  ShieldCheck,
   Tag,
   Truck,
   X,
@@ -75,6 +76,17 @@ const DEFAULT_STATUS_STYLE = {
   badge: 'bg-slate-50 text-slate-700 border-slate-200',
   dot: 'bg-slate-400',
 };
+
+// Formats date values safely as YYYY-MM-DD for <input type="date">
+function formatDateInputValue(rawDate) {
+  if (!rawDate) return '';
+  const str = String(rawDate).trim();
+  const match = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (match) return match[1];
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toISOString().slice(0, 10);
+}
 
 // Extracts the stored status string from an asset unit record
 function resolveUnitStatus(record) {
@@ -173,6 +185,7 @@ const DEFAULT_VALUES = {
   location_id: '',
   supplier_id: '',
   status: 'Available',
+  warranty_expiration: '',
 };
 
 // Resolves SKU code from item fields or the SKU list
@@ -471,6 +484,7 @@ export function AssetUnitModal({
         location_id: initialData.location_id ?? '',
         supplier_id: initialData.supplier_id ?? '',
         status: resolveUnitStatus(initialData),
+        warranty_expiration: formatDateInputValue(initialData.warranty_expiration),
       });
     } else {
       setData({ ...DEFAULT_VALUES });
@@ -623,6 +637,7 @@ export function AssetUnitModal({
       skuList
     ) ??
     '';
+  const viewWarrantyIso = formatDateInputValue(initialData?.warranty_expiration);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
@@ -710,6 +725,18 @@ export function AssetUnitModal({
                 <span className="font-medium text-slate-800 block">
                   {initialData?.date_received
                     ? new Date(initialData.date_received).toLocaleDateString()
+                    : 'N/A'}
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl border border-slate-200/70 bg-white sm:col-span-2">
+                <span className="flex items-center gap-1.5 text-[11px] text-slate-400 uppercase font-semibold tracking-wider mb-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
+                  Warranty Expiration
+                </span>
+                <span className="font-medium text-slate-800 block">
+                  {viewWarrantyIso
+                    ? new Date(`${viewWarrantyIso}T00:00:00`).toLocaleDateString()
                     : 'N/A'}
                 </span>
               </div>
@@ -828,21 +855,42 @@ export function AssetUnitModal({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
-                Supplier
-              </label>
-              <ScrollableDropdown
-                value={data.supplier_id}
-                onChange={(val) => handleFieldChange('supplier_id', val)}
-                options={supplierList}
-                placeholder="Select Supplier..."
-                searchPlaceholder="Search supplier..."
-                hasError={Boolean(errors.supplier_id)}
-              />
-              {errors.supplier_id && (
-                <p className="text-xs text-red-500 mt-1">{errors.supplier_id}</p>
-              )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
+                  Supplier
+                </label>
+                <ScrollableDropdown
+                  value={data.supplier_id}
+                  onChange={(val) => handleFieldChange('supplier_id', val)}
+                  options={supplierList}
+                  placeholder="Select Supplier..."
+                  searchPlaceholder="Search supplier..."
+                  hasError={Boolean(errors.supplier_id)}
+                />
+                {errors.supplier_id && (
+                  <p className="text-xs text-red-500 mt-1">{errors.supplier_id}</p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
+                  Warranty Expiration
+                </label>
+                <input
+                  type="date"
+                  value={data.warranty_expiration}
+                  onChange={(e) => handleFieldChange('warranty_expiration', e.target.value)}
+                  className={`w-full px-3 py-2 text-sm border rounded-lg text-slate-800 outline-none transition ${
+                    errors.warranty_expiration
+                      ? 'border-red-500 focus:ring-2 focus:ring-red-500/20'
+                      : 'border-slate-200 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600'
+                  }`}
+                />
+                {errors.warranty_expiration && (
+                  <p className="text-xs text-red-500 mt-1">{errors.warranty_expiration}</p>
+                )}
+              </div>
             </div>
 
             <div className="pt-4 border-t border-slate-100 flex justify-end gap-2">

@@ -5,7 +5,8 @@ import {
     Database, History, Settings, Warehouse, ListCheck, ShelvingUnit, Layers,
     Tag, UserGroup, Component, Truck, UserShield, BuildingComplex, Plus,
     Eye, MapPin, Barcode, Tags, ArrowLeftRight, Repeat,
-    ClipboardPenLine
+    ClipboardPenLine,
+    KeyRound
 } from "lucide-react";
 import { Link, usePage } from "@inertiajs/react";
 import logo from "../img/logo.png";
@@ -74,6 +75,7 @@ const SIDEBAR_MENUS = [
         submenuItems: [
             { title: "Item Masterlists", icon: ListCheck, href: "/master-data/itemmaster", permission: "View Item Masterlist" },
             { title: "Asset Units", icon: ShelvingUnit, href: "/master-data/assetunits", permission: "View Asset Units" },
+            { title: "Software Licenses", icon: KeyRound, href: "/master-data/softwarelicenses", permission: "View Software Licenses" },
             { title: "SKUs", icon: Barcode, href: "/master-data/skus", permission: "View SKUs" },
             { title: "Unit of Measures", icon: Tags, href: "/master-data/unitofmeasures", permission: "View Unit of Measures" },
             { title: "Categories", icon: Layers, href: "/master-data/categories", permission: "View Categories" },

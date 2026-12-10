@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
@@ -120,9 +121,9 @@ class PropertyInventoryController extends Controller
             abort(401);
         }
 
-        // Fetch target record first so we know which property_id is being updated
+        // Fetch target record first so we know which property_id and item_id are being updated
         $record = DB::table('property_inventory')
-            ->select(['id', 'property_id', 'parstock'])
+            ->select(['id', 'property_id', 'item_id', 'parstock'])
             ->where('id', $propertyInventoryId)
             ->first();
 
@@ -140,15 +141,93 @@ class PropertyInventoryController extends Controller
             'parstock' => ['required', 'integer', 'min:0'],
         ]);
 
-        // Update parstock and timestamp in PostgreSQL
-        DB::table('property_inventory')
-            ->where('id', $propertyInventoryId)
-            ->update([
-                'parstock' => (int) $validated['parstock'],
-                'last_updated' => now(),
-            ]);
+        $oldParstock = (int) ($record->parstock ?? 0);
+        $newParstock = (int) $validated['parstock'];
+
+        DB::transaction(function () use ($propertyInventoryId, $record, $oldParstock, $newParstock) {
+            // Update parstock and timestamp in PostgreSQL
+            DB::table('property_inventory')
+                ->where('id', $propertyInventoryId)
+                ->update([
+                    'parstock' => $newParstock,
+                    'last_updated' => now(),
+                ]);
+
+            $description = $this->formatParstockAuditDescription(
+                itemId: (int) $record->item_id,
+                propertyId: (int) $record->property_id,
+                oldParstock: $oldParstock,
+                newParstock: $newParstock
+            );
+
+            $this->writeAuditLog(
+                actionType: 'PARSTOCK_UPDATE',
+                recordId: $propertyInventoryId,
+                description: $description
+            );
+        });
 
         return back()->with('success', 'Property parstock updated.');
+    }
+
+    // Build a plain, user-readable audit description for baseline parstock updates without em-dashes
+    private function formatParstockAuditDescription(
+        int $itemId,
+        int $propertyId,
+        int $oldParstock,
+        int $newParstock
+    ): string {
+        $itemName = DB::table('item_masterlist')
+            ->where('id', $itemId)
+            ->value('item_name') ?? "Item #{$itemId}";
+
+        $propertyName = DB::table('properties')
+            ->where('id', $propertyId)
+            ->value('name') ?? "Property #{$propertyId}";
+
+        $oldLabel = $this->formatQuantityWithUom($itemId, $oldParstock);
+        $newLabel = $this->formatQuantityWithUom($itemId, $newParstock);
+
+        if ($oldParstock === $newParstock) {
+            return "Kept baseline parstock for {$itemName} at {$propertyName} at {$newLabel}";
+        }
+
+        return "Updated baseline parstock for {$itemName} at {$propertyName} from {$oldLabel} to {$newLabel}";
+    }
+
+    // Write an audit log row at the application level matching PropertyStockInController
+    private function writeAuditLog(string $actionType, int $recordId, string $description): void
+    {
+        DB::table('audit_logs')->insert([
+            'user_id' => Auth::id(),
+            'action_type' => $actionType,
+            'table_name' => 'property_inventory',
+            'record_id' => $recordId,
+            'description' => $description,
+            'created_at' => now(),
+        ]);
+    }
+
+    // Format quantity with the item's unit of measure for readable descriptions
+    private function formatQuantityWithUom(int $itemId, int $qty): string
+    {
+        $uom = DB::table('item_masterlist as im')
+            ->leftJoin('uom as u', 'im.uom_id', '=', 'u.id')
+            ->where('im.id', $itemId)
+            ->value(DB::raw("COALESCE(u.name, u.code, 'unit')"));
+
+        $cleanUom = trim((string) $uom) !== '' ? trim((string) $uom) : 'unit';
+        $lower = mb_strtolower($cleanUom);
+
+        if ($qty !== 1 && !in_array($lower, ['pcs', 'pc', 'kg', 'g', 'mg', 'l', 'ml', 'oz', 'lb'], true)) {
+            if (str_ends_with($lower, 'y') && !preg_match('/[aeiou]y$/', $lower)) {
+                $cleanUom = mb_substr($cleanUom, 0, -1) . 'ies';
+            } elseif (!str_ends_with($lower, 's')) {
+                $cleanUom .= 's';
+            }
+        }
+
+        return "{$qty} {$cleanUom}";
     }
 
     // Check if user has Manage Property Parstock and either is a global admin or owns the target property
