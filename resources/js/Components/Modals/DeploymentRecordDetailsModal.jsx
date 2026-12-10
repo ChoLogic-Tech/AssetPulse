@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   MapPin,
   Cpu,
+  KeyRound,
   Package,
   CheckCircle2,
   RotateCcw,
@@ -223,6 +224,7 @@ export function DeploymentRecordDetailsModal({
   if (!row) return null;
 
   const isSerialized = Boolean(row.is_serialized);
+  const isLicenseKey = Boolean(!isSerialized && row.is_license_key);
   const isBorrowing = row.record_type === 'Borrowing';
   const displayStatus = resolveDisplayStatus(row);
   const badgeStyle =
@@ -382,6 +384,7 @@ export function DeploymentRecordDetailsModal({
   });
 
   const currentSerialLabel = row.serial_number || `Unit #${row.asset_unit_id}`;
+  const currentLicenseLabel = row.license_key || `Key #${row.license_key_id}`;
 
   return (
     <div
@@ -440,6 +443,7 @@ export function DeploymentRecordDetailsModal({
               <div className="font-semibold text-slate-900 text-[15px] leading-snug">
                 {row.item_name}
               </div>
+              {/* Display Serialized, License Key, or Non-Serialized badge and tracking value */}
               <div className="flex flex-wrap items-center gap-2 mt-2">
                 {isSerialized ? (
                   <>
@@ -449,6 +453,16 @@ export function DeploymentRecordDetailsModal({
                     </span>
                     <span className="font-mono text-xs font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
                       {currentSerialLabel}
+                    </span>
+                  </>
+                ) : isLicenseKey ? (
+                  <>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200 font-semibold text-xs text-violet-700">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      License Key
+                    </span>
+                    <span className="font-mono text-xs font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                      {currentLicenseLabel}
                     </span>
                   </>
                 ) : (

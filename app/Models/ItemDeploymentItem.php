@@ -15,6 +15,7 @@ class ItemDeploymentItem extends Model
         'deployment_id',
         'item_id',
         'asset_unit_id',
+        'license_key_id',
         'quantity',
         'returned_qty',
     ];
@@ -22,6 +23,7 @@ class ItemDeploymentItem extends Model
     protected function casts(): array
     {
         return [
+            'license_key_id' => 'integer',
             'quantity' => 'integer',
             'returned_qty' => 'integer',
         ];

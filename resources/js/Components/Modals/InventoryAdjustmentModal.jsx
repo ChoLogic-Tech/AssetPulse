@@ -9,6 +9,9 @@ import {
   Cpu,
   AlertCircle,
   Info,
+  RefreshCw,
+  Layers,
+  AlertTriangle,
 } from 'lucide-react';
 import { useForm } from '@inertiajs/react';
 import { toast } from 'sonner';
@@ -168,10 +171,12 @@ function SearchableSelect({
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`w-full px-3.5 py-2 text-sm text-left border rounded-lg flex items-center justify-between gap-2 outline-none transition bg-white cursor-pointer ${
+        className={`w-full px-3.5 py-2 text-sm text-left border rounded-xl flex items-center justify-between gap-2 outline-none transition bg-white cursor-pointer ${
           hasError
-            ? 'border-rose-500 focus:ring-2 focus:ring-rose-500/20'
-            : 'border-slate-200 hover:border-slate-300 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600'
+            ? 'border-rose-400 bg-rose-50/30 focus:ring-2 focus:ring-rose-500/20'
+            : isOpen
+            ? 'border-indigo-500 ring-2 ring-indigo-500/15'
+            : 'border-slate-200 hover:border-indigo-300 focus:ring-2 focus:ring-indigo-500/15 focus:border-indigo-500'
         }`}
       >
         {/* Stack SKU or unit status/location on a second line below the main label */}
@@ -184,8 +189,8 @@ function SearchableSelect({
               <span
                 className={`shrink-0 px-2 py-0.5 text-[11px] font-semibold rounded-full ${
                   selectedBadge.variant === 'in_use'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-emerald-100 text-emerald-800'
+                    ? 'bg-amber-100 text-amber-800 border border-amber-200/80'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200/80'
                 }`}
               >
                 {selectedBadge.label}
@@ -200,7 +205,7 @@ function SearchableSelect({
         </div>
         <ChevronDown
           className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
-            isOpen ? 'rotate-180' : ''
+            isOpen ? 'rotate-180 text-indigo-600' : ''
           }`}
         />
       </button>
@@ -213,9 +218,9 @@ function SearchableSelect({
           }`}
         >
           {/* Search box inside dropdown */}
-          <div className="p-2 border-b border-slate-100 bg-slate-50">
+          <div className="p-2 border-b border-slate-100 bg-indigo-50/40">
             <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-indigo-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -223,7 +228,7 @@ function SearchableSelect({
                 onChange={(e) => setQuery(e.target.value)}
                 onMouseDown={(e) => e.stopPropagation()}
                 placeholder={searchPlaceholder}
-                className="w-full pl-9 pr-3 py-1.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-800 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full pl-9 pr-3 py-1.5 text-sm bg-white border border-slate-200 rounded-lg text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15"
               />
             </div>
           </div>
@@ -246,8 +251,8 @@ function SearchableSelect({
                       e.preventDefault();
                       handleSelect(rawVal);
                     }}
-                    className={`w-full px-3.5 py-2 text-sm text-left flex items-center justify-between gap-3 hover:bg-slate-50 transition cursor-pointer ${
-                      isSelected ? 'bg-indigo-50/70 text-indigo-700 font-semibold' : 'text-slate-700'
+                    className={`w-full px-3.5 py-2 text-sm text-left flex items-center justify-between gap-3 hover:bg-indigo-50/40 transition cursor-pointer ${
+                      isSelected ? 'bg-indigo-50/85 text-indigo-800 font-semibold' : 'text-slate-700'
                     }`}
                   >
                     {/* Keep secondary info below the primary label */}
@@ -493,18 +498,27 @@ export function InventoryAdjustmentModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-3 sm:p-5">
       {/* Landscape modal card with header, two-column body, and pinned footer */}
-      <div className="bg-white rounded-xl sm:rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-xl sm:rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Modal header */}
-        <div className="px-4 sm:px-6 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
-          <h3 className="font-bold text-slate-900 flex items-center gap-2 text-base sm:text-lg">
-            <SlidersHorizontal className="w-5 h-5 text-indigo-600 shrink-0" />
-            <span>Record Stock Adjustment</span>
-          </h3>
+        <div className="px-4 sm:px-6 py-3.5 bg-gradient-to-r from-indigo-50/90 via-slate-50/80 to-sky-50/75 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 rounded-xl bg-indigo-100/90 text-indigo-700 border border-indigo-200/70">
+              <SlidersHorizontal className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+            </span>
+            <div>
+              <h3 className="font-bold text-slate-900 text-base sm:text-lg leading-tight">
+                Record Stock Adjustment
+              </h3>
+              <p className="text-[11px] sm:text-xs text-slate-500 hidden sm:block">
+                Sync physical count balances and update serialized unit statuses
+              </p>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 rounded-lg transition cursor-pointer"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-white/80 rounded-lg transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -512,44 +526,75 @@ export function InventoryAdjustmentModal({
 
         {/* Two-column landscape body: left side guidance notes, right side adjustment form */}
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12">
-          {/* Left panel: pre-submit guidance notes */}
-          <aside className="md:col-span-5 bg-slate-50/80 border-b md:border-b-0 md:border-r border-slate-200 p-4 sm:p-5 overflow-y-auto">
+          {/* Left panel: color-coded pre-submit guidance notes */}
+          <aside className="md:col-span-5 bg-slate-50/70 border-b md:border-b-0 md:border-r border-slate-200/80 p-4 sm:p-5 overflow-y-auto">
             <div className="space-y-3 text-xs text-slate-600">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <div className="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
+                <div className="w-7 h-7 rounded-lg bg-indigo-100/80 border border-indigo-200/70 flex items-center justify-center text-indigo-700 shrink-0">
                   <Info className="w-4 h-4" />
                 </div>
                 <span>Before You Save</span>
               </div>
 
-              <div className="p-3 rounded-xl bg-white border border-slate-200/90 space-y-2.5 leading-relaxed">
-                <div>
-                  <div className="font-semibold text-slate-800">Stock Count Sync</div>
-                  <p className="mt-0.5">
-                    Sets the selected target&apos;s balance directly to <strong>New Counted Qty</strong>.
-                    Lower the count (for example, from 2 to 1) when recording <strong>Damage</strong>,{' '}
-                    <strong>Defective</strong>, <strong>Lost / Missing</strong>, or{' '}
-                    <strong>Decommissioned</strong> stock.
-                  </p>
+              {/* Card 1: Stock Count Sync (Indigo) */}
+              <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200/75 space-y-1 leading-relaxed">
+                <div className="flex items-center gap-1.5 font-semibold text-indigo-950">
+                  <RefreshCw className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>Stock Count Sync</span>
                 </div>
+                <p className="text-slate-700">
+                  Sets the selected target&apos;s balance directly to{' '}
+                  <strong className="text-indigo-950">New Counted Qty</strong>. Lower the count (for
+                  example, from 2 to 1) when recording{' '}
+                  <span className="inline-block px-1.5 py-0.2 rounded bg-rose-100/90 text-rose-800 font-medium">
+                    Damage
+                  </span>
+                  ,{' '}
+                  <span className="inline-block px-1.5 py-0.2 rounded bg-rose-100/90 text-rose-800 font-medium">
+                    Defective
+                  </span>
+                  ,{' '}
+                  <span className="inline-block px-1.5 py-0.2 rounded bg-amber-100/90 text-amber-900 font-medium">
+                    Lost / Missing
+                  </span>
+                  , or{' '}
+                  <span className="inline-block px-1.5 py-0.2 rounded bg-slate-200/85 text-slate-800 font-medium">
+                    Decommissioned
+                  </span>{' '}
+                  stock.
+                </p>
+              </div>
 
-                <div className="pt-2 border-t border-slate-100">
-                  <div className="font-semibold text-slate-800">In Use vs. Available</div>
-                  <p className="mt-0.5">
-                    Units deployed to a room or location are marked <strong>In Use</strong>, but stay
-                    counted in owned property stock until adjusted down.
-                  </p>
+              {/* Card 2: In Use vs. Available (Sky) */}
+              <div className="p-3 rounded-xl bg-sky-50/65 border border-sky-200/75 space-y-1 leading-relaxed">
+                <div className="flex items-center gap-1.5 font-semibold text-sky-950">
+                  <Layers className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                  <span>In Use vs. Available</span>
                 </div>
+                <p className="text-slate-700">
+                  Units deployed to a room or location are marked{' '}
+                  <span className="inline-block px-1.5 py-0.2 rounded bg-sky-100 text-sky-800 font-semibold">
+                    In Use
+                  </span>
+                  , but stay counted in owned property stock until adjusted down.
+                </p>
+              </div>
 
-                <div className="pt-2 border-t border-slate-100">
-                  <div className="font-semibold text-slate-800">Serialized Status &amp; Reports</div>
-                  <p className="mt-0.5">
-                    Selecting a serial with <strong>Damage</strong> or <strong>Defective</strong>{' '}
-                    updates unit status to <strong>Damage</strong>, and <strong>Lost / Missing</strong>{' '}
-                    or <strong>Decommissioned</strong> updates it to <strong>Decommissioned</strong>—keeping
-                    report filters clean.
-                  </p>
+              {/* Card 3: Serialized Status & Reports (Amber) */}
+              <div className="p-3 rounded-xl bg-amber-50/65 border border-amber-200/80 space-y-1 leading-relaxed">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-950">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>Serialized Status &amp; Reports</span>
                 </div>
+                <p className="text-slate-700">
+                  Selecting a serial with <strong className="text-slate-900">Damage</strong> or{' '}
+                  <strong className="text-slate-900">Defective</strong> updates unit status to{' '}
+                  <strong className="text-rose-700">Damage</strong>, and{' '}
+                  <strong className="text-slate-900">Lost / Missing</strong> or{' '}
+                  <strong className="text-slate-900">Decommissioned</strong> updates it to{' '}
+                  <strong className="text-slate-900">Decommissioned</strong>—keeping report filters
+                  clean.
+                </p>
               </div>
             </div>
           </aside>
@@ -558,12 +603,12 @@ export function InventoryAdjustmentModal({
           <form
             id="inventory-adjustment-form"
             onSubmit={handleSubmit}
-            className="md:col-span-7 overflow-y-auto px-4 sm:px-6 py-4 space-y-3.5 text-sm"
+            className="md:col-span-7 overflow-y-auto px-4 sm:px-6 py-4 space-y-3.5 text-sm bg-white"
             noValidate
           >
             {/* Summary banner for validation or server errors */}
             {fieldErrorList.length > 0 && (
-              <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 space-y-1">
+              <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 space-y-1">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <div className="break-words space-y-0.5">
@@ -577,63 +622,66 @@ export function InventoryAdjustmentModal({
               </div>
             )}
 
-            {/* Adjust Target selector (System Admin & Full Access can pick Main or Property; others locked to Property) */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
-                Adjust Target <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={isTargetLocked ? 'property' : data.scope_target}
-                disabled={isTargetLocked}
-                onChange={(e) => handleTargetModeChange(e.target.value)}
-                className={`w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg font-medium outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 ${
-                  isTargetLocked
-                    ? 'bg-slate-100/80 text-slate-700 cursor-not-allowed'
-                    : 'bg-white text-slate-900'
-                }`}
-              >
-                {canChooseTargetScope && (
-                  <option value="main_inventory">Main Inventory (Central Warehouse)</option>
-                )}
-                <option value="property">Property Inventory</option>
-              </select>
-            </div>
-
-            {/* Property / Branch selector (disabled for System Admin & non-full-access users; enabled for Super Admin / Admin) */}
-            {data.scope_target === 'property' && (
+            {/* Target & Property container */}
+            <div className="rounded-xl bg-indigo-50/35 border border-indigo-100/90 p-3 space-y-3">
+              {/* Adjust Target selector (System Admin & Full Access can pick Main or Property; others locked to Property) */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
-                  Property / Branch <span className="text-rose-500">*</span>
+                  Adjust Target <span className="text-rose-500">*</span>
                 </label>
                 <select
-                  value={isPropertyLocked ? normalizedUserPropertyId : data.property_id}
-                  disabled={isPropertyLocked}
-                  onChange={(e) =>
-                    setData({
-                      ...data,
-                      property_id: e.target.value,
-                      item_id: '',
-                      asset_unit_id: '',
-                    })
-                  }
-                  className={`w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 ${
-                    isPropertyLocked
-                      ? 'bg-slate-100/80 text-slate-700 cursor-not-allowed'
-                      : 'bg-white text-slate-900'
+                  value={isTargetLocked ? 'property' : data.scope_target}
+                  disabled={isTargetLocked}
+                  onChange={(e) => handleTargetModeChange(e.target.value)}
+                  className={`w-full px-3.5 py-2 text-sm border rounded-xl font-medium outline-none transition ${
+                    isTargetLocked
+                      ? 'border-slate-200 bg-slate-100/85 text-slate-700 cursor-not-allowed'
+                      : 'border-slate-200 bg-white text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15'
                   }`}
                 >
-                  <option value="">Select property...</option>
-                  {selectableProperties.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </option>
-                  ))}
+                  {canChooseTargetScope && (
+                    <option value="main_inventory">Main Inventory (Central Warehouse)</option>
+                  )}
+                  <option value="property">Property Inventory</option>
                 </select>
-                {errors.property_id && (
-                  <p className="text-xs font-medium text-rose-600 mt-1">{errors.property_id}</p>
-                )}
               </div>
-            )}
+
+              {/* Property / Branch selector (disabled for System Admin & non-full-access users; enabled for Super Admin / Admin) */}
+              {data.scope_target === 'property' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
+                    Property / Branch <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={isPropertyLocked ? normalizedUserPropertyId : data.property_id}
+                    disabled={isPropertyLocked}
+                    onChange={(e) =>
+                      setData({
+                        ...data,
+                        property_id: e.target.value,
+                        item_id: '',
+                        asset_unit_id: '',
+                      })
+                    }
+                    className={`w-full px-3.5 py-2 text-sm border rounded-xl outline-none transition ${
+                      isPropertyLocked
+                        ? 'border-slate-200 bg-slate-100/85 text-slate-700 cursor-not-allowed'
+                        : 'border-slate-200 bg-white text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15'
+                    }`}
+                  >
+                    <option value="">Select property...</option>
+                    {selectableProperties.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.property_id && (
+                    <p className="text-xs font-medium text-rose-600 mt-1">{errors.property_id}</p>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Catalog item selector scoped to target warehouse or property */}
             <div>
@@ -664,9 +712,9 @@ export function InventoryAdjustmentModal({
 
             {/* Serial number selector shown only when the selected item has serialized units in scope */}
             {isSerializedItem && (
-              <div>
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
-                  <Cpu className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <div className="rounded-xl bg-sky-50/45 border border-sky-200/75 p-3">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-sky-950 uppercase tracking-wide mb-1">
+                  <Cpu className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                   <span>Serialized Unit (Damage / Defective / Lost / Decommissioned)</span>
                 </label>
                 <SearchableSelect
@@ -703,7 +751,7 @@ export function InventoryAdjustmentModal({
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
                   Current System Qty
                 </label>
-                <div className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg bg-slate-100/80 text-slate-800 font-mono font-semibold">
+                <div className="w-full px-3.5 py-2 text-sm border border-slate-200/90 rounded-xl bg-slate-100/85 text-slate-800 font-mono font-semibold">
                   {currentSystemQty}
                 </div>
               </div>
@@ -721,10 +769,10 @@ export function InventoryAdjustmentModal({
                     if (errors.new_qty) clearErrors('new_qty');
                   }}
                   placeholder="0"
-                  className={`w-full px-3.5 py-2 text-sm border rounded-lg text-slate-900 font-mono outline-none transition ${
+                  className={`w-full px-3.5 py-2 text-sm border rounded-xl text-slate-900 font-mono outline-none transition ${
                     errors.new_qty
-                      ? 'border-rose-500 focus:ring-2 focus:ring-rose-500/20'
-                      : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20'
+                      ? 'border-rose-400 bg-rose-50/30 focus:ring-2 focus:ring-rose-500/20'
+                      : 'border-slate-200 bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15'
                   }`}
                 />
                 {errors.new_qty && (
@@ -735,15 +783,23 @@ export function InventoryAdjustmentModal({
 
             {/* Net variance preview */}
             {previewDelta !== null && data.item_id && (
-              <div className="px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-700 flex items-center justify-between">
-                <span>Net adjustment variance:</span>
+              <div
+                className={`px-3.5 py-2 rounded-xl border text-xs sm:text-sm flex items-center justify-between ${
+                  previewDelta > 0
+                    ? 'bg-emerald-50/75 border-emerald-200/80 text-emerald-950'
+                    : previewDelta < 0
+                    ? 'bg-rose-50/75 border-rose-200/80 text-rose-950'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <span className="font-medium">Net adjustment variance:</span>
                 <span
-                  className={`font-mono font-bold ${
+                  className={`px-2 py-0.5 rounded-full font-mono text-xs font-bold ${
                     previewDelta > 0
-                      ? 'text-emerald-700'
+                      ? 'bg-emerald-100 text-emerald-800'
                       : previewDelta < 0
-                      ? 'text-rose-700'
-                      : 'text-slate-600'
+                      ? 'bg-rose-100 text-rose-800'
+                      : 'bg-slate-200/80 text-slate-700'
                   }`}
                 >
                   {previewDelta > 0 ? `+${previewDelta}` : previewDelta}
@@ -753,7 +809,7 @@ export function InventoryAdjustmentModal({
 
             {/* Warning when a write-off reason and serial are chosen without lowering New Counted Qty */}
             {isWriteOffReason && data.asset_unit_id && previewDelta !== null && previewDelta >= 0 && (
-              <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+              <div className="px-3.5 py-2.5 rounded-xl bg-amber-50/85 border border-amber-200 text-xs text-amber-900">
                 You selected a write-off reason and a serialized unit, but <strong>New Counted Qty</strong>{' '}
                 will not reduce stock unless set below <strong>{currentSystemQty}</strong>.
               </div>
@@ -791,18 +847,18 @@ export function InventoryAdjustmentModal({
                 value={data.remarks}
                 onChange={(e) => setData('remarks', e.target.value)}
                 placeholder="Optional physical count notes or reference details..."
-                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg text-slate-900 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl bg-indigo-50/20 text-slate-900 placeholder:text-slate-400 outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15 transition"
               />
             </div>
           </form>
         </div>
 
         {/* Pinned modal footer */}
-        <div className="px-4 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col-reverse sm:flex-row justify-end gap-2.5 shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 bg-slate-50/90 border-t border-slate-200/80 flex flex-col-reverse sm:flex-row justify-end gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="w-full sm:w-auto px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200/70 rounded-lg transition cursor-pointer"
+            className="w-full sm:w-auto px-4 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl transition cursor-pointer"
           >
             Cancel
           </button>
@@ -810,7 +866,7 @@ export function InventoryAdjustmentModal({
             type="submit"
             form="inventory-adjustment-form"
             disabled={processing}
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition disabled:opacity-50 cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition disabled:opacity-50 cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>{processing ? 'Saving...' : 'Save Adjustment'}</span>

@@ -12,6 +12,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -44,7 +45,182 @@ class DeploymentController extends Controller
         return $status !== '' ? $status : 'Available';
     }
 
-    // Load deployment/borrowing records, inventory balances, and unit lists for the page.
+    // Resolve the software license table name (software_licenses or license_keys).
+    private function resolveSoftwareLicenseTable(): ?string
+    {
+        if (Schema::hasTable('software_licenses')) {
+            return 'software_licenses';
+        }
+        if (Schema::hasTable('license_keys')) {
+            return 'license_keys';
+        }
+        return null;
+    }
+
+    private function resolveUsedSeatsColumn(string $table): ?string
+    {
+        return collect(['seats_used', 'used_seats', 'assigned_seats', 'active_seats'])
+            ->first(fn ($col) => Schema::hasColumn($table, $col));
+    }
+
+    private function resolveTotalSeatsColumn(string $table): ?string
+    {
+        return collect(['seats_total', 'total_seats', 'seats', 'max_seats', 'seat_limit'])
+            ->first(fn ($col) => Schema::hasColumn($table, $col));
+    }
+
+    // Build a lookup map [license_id => ['license_key' => ..., 'status' => ..., 'item_id' => ...]] from the license table.
+    private function buildLicenseLookupById(): array
+    {
+        $table = $this->resolveSoftwareLicenseTable();
+        if ($table === null) {
+            return [];
+        }
+
+        $keyCol = Schema::hasColumn($table, 'license_key')
+            ? 'license_key'
+            : (Schema::hasColumn($table, 'key') ? 'key' : null);
+        $hasStatusCol = Schema::hasColumn($table, 'status');
+        $hasItemCol = Schema::hasColumn($table, 'item_id');
+
+        $selectCols = ['id'];
+        if ($hasItemCol) {
+            $selectCols[] = 'item_id';
+        }
+        if ($keyCol !== null) {
+            $selectCols[] = DB::raw("{$keyCol} as license_key");
+        }
+        if ($hasStatusCol) {
+            $selectCols[] = 'status';
+        }
+
+        $lookup = [];
+        foreach (DB::table($table)->select($selectCols)->get() as $lic) {
+            $lookup[(int) $lic->id] = [
+                'id' => (int) $lic->id,
+                'item_id' => $hasItemCol && $lic->item_id !== null ? (int) $lic->item_id : null,
+                'license_key' => $keyCol !== null
+                    ? (string) ($lic->license_key ?? '')
+                    : "License #{$lic->id}",
+                'status' => $hasStatusCol ? ($lic->status ?? 'Active') : 'Active',
+            ];
+        }
+
+        return $lookup;
+    }
+
+    // Increment seats_used (validating against seats_total) and decrease inventory qty for a deployed license key.
+    private function applyLicenseSeatDeployment(
+        int $licenseKeyId,
+        int $itemId,
+        ?int $propertyId,
+        int $qty,
+        string $errorKey
+    ): void {
+        $table = $this->resolveSoftwareLicenseTable();
+        if ($table === null) {
+            return;
+        }
+
+        $usedCol = $this->resolveUsedSeatsColumn($table);
+        $totalCol = $this->resolveTotalSeatsColumn($table);
+        if ($usedCol === null) {
+            return;
+        }
+
+        $license = DB::table($table)
+            ->where('id', $licenseKeyId)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $license) {
+            throw ValidationException::withMessages([
+                $errorKey => 'Selected software license was not found.',
+            ]);
+        }
+
+        $currentUsed = (int) ($license->{$usedCol} ?? 0);
+        $nextUsed = $currentUsed + $qty;
+
+        if ($totalCol !== null && $license->{$totalCol} !== null && (int) $license->{$totalCol} > 0) {
+            $maxSeats = (int) $license->{$totalCol};
+            if ($nextUsed > $maxSeats) {
+                $available = max(0, $maxSeats - $currentUsed);
+                throw ValidationException::withMessages([
+                    $errorKey => "Cannot deploy {$qty} seats; only {$available} of {$maxSeats} seats available.",
+                ]);
+            }
+        }
+
+        DB::table($table)
+            ->where('id', $licenseKeyId)
+            ->update([
+                $usedCol => $nextUsed,
+            ]);
+
+        // Keep inventory qty aligned with the deployed seat count when stock records exist.
+        if ($propertyId === null) {
+            $mainStock = MainInventory::where('item_id', $itemId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($mainStock && (int) ($mainStock->qty ?? 0) >= $qty) {
+                $mainStock->update([
+                    'qty' => (int) $mainStock->qty - $qty,
+                    'stockout' => (int) ($mainStock->stockout ?? 0) + $qty,
+                    'last_updated' => now(),
+                ]);
+            }
+        } else {
+            $propStock = Property_inventory::where('property_id', $propertyId)
+                ->where('item_id', $itemId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($propStock && (int) ($propStock->qty ?? 0) >= $qty) {
+                $propStock->update([
+                    'qty' => (int) $propStock->qty - $qty,
+                    'last_updated' => now(),
+                ]);
+            }
+        }
+    }
+
+    // Restore seats_used when a license-key deployment line is cancelled, returned, or deleted.
+    private function restoreLicenseSeatUsage(?int $licenseKeyId, int $seatQty): void
+    {
+        if ($licenseKeyId === null || $seatQty <= 0) {
+            return;
+        }
+
+        $table = $this->resolveSoftwareLicenseTable();
+        if ($table === null) {
+            return;
+        }
+
+        $usedCol = $this->resolveUsedSeatsColumn($table);
+        if ($usedCol === null) {
+            return;
+        }
+
+        $license = DB::table($table)
+            ->where('id', $licenseKeyId)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $license) {
+            return;
+        }
+
+        $currentUsed = (int) ($license->{$usedCol} ?? 0);
+        DB::table($table)
+            ->where('id', $licenseKeyId)
+            ->update([
+                $usedCol => max(0, $currentUsed - $seatQty),
+            ]);
+    }
+
+    // Load deployment/borrowing records, inventory balances, unit lists, and license keys for the page.
     public function index(Request $request)
     {
         $user = $request->user() ?? Auth::user();
@@ -72,6 +248,7 @@ class DeploymentController extends Controller
 
         $latestActors = BorrowController::getLatestAuditActors($recordIds);
         $actionActorsByRecord = $this->resolveActionActorsByRecord($recordIds);
+        $licenseLookupById = $this->buildLicenseLookupById();
 
         // Track active deployed units (by ID and serial) and items so borrowing lines detect active deployments per unit.
         $activeDeployedByUnit = [];
@@ -107,7 +284,7 @@ class DeploymentController extends Controller
             }
         }
 
-        $records = $records->map(function ($rec) use ($latestActors, $actionActorsByRecord, $activeDeployedByUnit, $activeDeployedBySerial, $activeDeployedByItem) {
+        $records = $records->map(function ($rec) use ($latestActors, $actionActorsByRecord, $licenseLookupById, $activeDeployedByUnit, $activeDeployedBySerial, $activeDeployedByItem) {
             $recId = (int) $rec->id;
             $actors = $actionActorsByRecord[$recId] ?? [];
 
@@ -147,24 +324,51 @@ class DeploymentController extends Controller
                 $rec->assigned_to = null;
             }
 
+            // Convert each item line into an array so license_key and is_license_key serialize reliably to Inertia.
+            $serializedLines = collect($rec->items ?? [])->map(function ($itemLine) use ($licenseLookupById) {
+                $lineArr = is_array($itemLine) ? $itemLine : $itemLine->toArray();
+                $lineLicId = ! empty($lineArr['license_key_id']) ? (int) $lineArr['license_key_id'] : null;
+                $licInfo = ($lineLicId !== null && isset($licenseLookupById[$lineLicId]))
+                    ? $licenseLookupById[$lineLicId]
+                    : null;
+
+                $resolvedKey = $licInfo['license_key'] ?? ($lineArr['license_key'] ?? null);
+                $lineArr['license_key_id'] = $lineLicId;
+                $lineArr['license_key'] = $resolvedKey;
+                $lineArr['is_license_key'] = $licInfo !== null || $lineLicId !== null || ! empty($resolvedKey) || ! empty($lineArr['is_license_key']);
+
+                return $lineArr;
+            })->values()->all();
+
+            $rec->setRelation('items', collect($serializedLines));
+
             // Expose live asset unit status and line status so the modal knows if a unit is already in use.
             $firstLine = $rec->items?->first();
-            $rec->line_item_id = $firstLine?->id !== null ? (int) $firstLine->id : null;
-            $rec->line_status = $firstLine?->status ?? $rec->status;
-            $rec->unit_status = $firstLine?->assetUnit?->status ?? null;
-            $rec->asset_status = $firstLine?->assetUnit?->status ?? null;
+            $rec->line_item_id = data_get($firstLine, 'id') !== null ? (int) data_get($firstLine, 'id') : null;
+            $rec->line_status = data_get($firstLine, 'status', $rec->status);
+            $rec->unit_status = data_get($firstLine, 'asset_unit.status') ?? data_get($firstLine, 'assetUnit.status');
+            $rec->asset_status = $rec->unit_status;
 
             $blockingDeploymentRef = null;
             $unitCurrentlyDeployed = false;
 
             // Evaluate active deployment per borrow line so deploying one serial does not block sibling serials.
             if (strcasecmp((string) ($rec->record_type ?? ''), 'Borrowing') === 0) {
-                foreach ($rec->items ?? [] as $borrowLine) {
-                    $unitId = ! empty($borrowLine->asset_unit_id) ? (int) $borrowLine->asset_unit_id : null;
-                    $serialKey = strtoupper(trim((string) ($borrowLine->assetUnit?->serial_number ?? '')));
-                    $lineItemId = ! empty($borrowLine->item_id) ? (int) $borrowLine->item_id : null;
-                    $liveUnitStatus = strtolower(trim((string) ($borrowLine->assetUnit?->status ?? '')));
-                    $liveUnitHasLocation = ! empty($borrowLine->assetUnit?->location_id);
+                $updatedBorrowLines = collect($rec->items ?? [])->map(function ($borrowLine) use (
+                    $activeDeployedByUnit,
+                    $activeDeployedBySerial,
+                    $activeDeployedByItem,
+                    $firstLine,
+                    &$blockingDeploymentRef,
+                    &$unitCurrentlyDeployed
+                ) {
+                    $lineArr = is_array($borrowLine) ? $borrowLine : (array) $borrowLine;
+                    $unitObj = $lineArr['asset_unit'] ?? $lineArr['assetUnit'] ?? null;
+                    $unitId = ! empty($lineArr['asset_unit_id']) ? (int) $lineArr['asset_unit_id'] : null;
+                    $serialKey = strtoupper(trim((string) (data_get($unitObj, 'serial_number') ?? '')));
+                    $lineItemId = ! empty($lineArr['item_id']) ? (int) $lineArr['item_id'] : null;
+                    $liveUnitStatus = strtolower(trim((string) (data_get($unitObj, 'status') ?? '')));
+                    $liveUnitHasLocation = ! empty(data_get($unitObj, 'location_id'));
 
                     $lineRef = null;
                     $lineDeployed = false;
@@ -188,16 +392,20 @@ class DeploymentController extends Controller
                         $lineDeployed = true;
                     }
 
-                    $borrowLine->setAttribute('line_has_active_deployment', $lineRef !== null || $lineDeployed);
-                    $borrowLine->setAttribute('line_is_currently_deployed', $lineRef !== null || $lineDeployed);
-                    $borrowLine->setAttribute('line_active_deployment_ref', $lineRef);
-                    $borrowLine->setAttribute('line_unit_status', $borrowLine->assetUnit?->status ?? null);
+                    $lineArr['line_has_active_deployment'] = $lineRef !== null || $lineDeployed;
+                    $lineArr['line_is_currently_deployed'] = $lineRef !== null || $lineDeployed;
+                    $lineArr['line_active_deployment_ref'] = $lineRef;
+                    $lineArr['line_unit_status'] = data_get($unitObj, 'status');
 
-                    if ($firstLine && (int) $borrowLine->id === (int) $firstLine->id) {
+                    if ($firstLine && (int) ($lineArr['id'] ?? 0) === (int) data_get($firstLine, 'id', 0)) {
                         $blockingDeploymentRef = $lineRef;
                         $unitCurrentlyDeployed = $lineDeployed;
                     }
-                }
+
+                    return $lineArr;
+                })->values()->all();
+
+                $rec->setRelation('items', collect($updatedBorrowLines));
             }
 
             $rec->has_active_deployment = $blockingDeploymentRef !== null || $unitCurrentlyDeployed;
@@ -257,27 +465,153 @@ class DeploymentController extends Controller
             ->unique()
             ->values();
 
+        // Load license keys grouped by item_id along with status and seat usage when present.
+        $licenseKeysByItem = collect();
+        $licenseTable = $this->resolveSoftwareLicenseTable();
+
+        if ($licenseTable !== null) {
+            $keyCol = Schema::hasColumn($licenseTable, 'license_key')
+                ? 'license_key'
+                : (Schema::hasColumn($licenseTable, 'key') ? 'key' : null);
+            $hasStatusCol = Schema::hasColumn($licenseTable, 'status');
+            $hasPropCol = Schema::hasColumn($licenseTable, 'property_id');
+            $hasLocCol = Schema::hasColumn($licenseTable, 'location_id');
+            $hasItemCol = Schema::hasColumn($licenseTable, 'item_id');
+
+            $usedSeatsCol = $this->resolveUsedSeatsColumn($licenseTable);
+            $totalSeatsCol = $this->resolveTotalSeatsColumn($licenseTable);
+
+            if ($hasItemCol) {
+                $selectCols = ['id', 'item_id'];
+                if ($keyCol !== null) {
+                    $selectCols[] = DB::raw("{$keyCol} as license_key");
+                }
+                if ($hasStatusCol) {
+                    $selectCols[] = 'status';
+                }
+                if ($hasPropCol) {
+                    $selectCols[] = 'property_id';
+                }
+                if ($hasLocCol) {
+                    $selectCols[] = 'location_id';
+                }
+                if ($usedSeatsCol !== null) {
+                    $selectCols[] = DB::raw("{$usedSeatsCol} as used_seats");
+                }
+                if ($totalSeatsCol !== null) {
+                    $selectCols[] = DB::raw("{$totalSeatsCol} as total_seats");
+                }
+
+                $licenseQuery = DB::table($licenseTable)->select($selectCols);
+                if ($hasStatusCol) {
+                    $licenseQuery->whereNotIn('status', ['Disposed', 'Lost', 'Revoked']);
+                }
+
+                $licenseKeysByItem = $licenseQuery
+                    ->orderBy('id')
+                    ->get()
+                    ->map(function ($lic) use ($keyCol, $hasStatusCol, $hasPropCol, $hasLocCol, $usedSeatsCol, $totalSeatsCol) {
+                        $usedSeats = ($usedSeatsCol !== null && $lic->used_seats !== null)
+                            ? (int) $lic->used_seats
+                            : null;
+                        $totalSeats = ($totalSeatsCol !== null && $lic->total_seats !== null)
+                            ? (int) $lic->total_seats
+                            : null;
+
+                        $seatsLabel = null;
+                        if ($usedSeats !== null && $totalSeats !== null) {
+                            $seatsLabel = "{$usedSeats}/{$totalSeats} seats";
+                        } elseif ($totalSeats !== null) {
+                            $seatsLabel = "0/{$totalSeats} seats";
+                        }
+
+                        return [
+                            'id' => (int) $lic->id,
+                            'item_id' => (int) $lic->item_id,
+                            'license_key' => $keyCol !== null
+                                ? (string) ($lic->license_key ?? '')
+                                : "License #{$lic->id}",
+                            'status' => $hasStatusCol ? ($lic->status ?? 'Active') : 'Active',
+                            'property_id' => ($hasPropCol && $lic->property_id !== null)
+                                ? (int) $lic->property_id
+                                : null,
+                            'location_id' => ($hasLocCol && $lic->location_id !== null)
+                                ? (int) $lic->location_id
+                                : null,
+                            'used_seats' => $usedSeats,
+                            'total_seats' => $totalSeats,
+                            'seats_label' => $seatsLabel,
+                        ];
+                    })
+                    ->groupBy('item_id')
+                    ->map(fn ($group) => $group->values());
+            }
+        }
+
+        // Detect license-key items from item_masterlist or loaded license keys.
+        $hasIsLicenseCol = Schema::hasColumn('item_masterlist', 'is_license');
+        $hasIsLicensedCol = Schema::hasColumn('item_masterlist', 'is_licensed');
+        $hasTrackLicenseCol = Schema::hasColumn('item_masterlist', 'track_license_key');
+        $hasTrackingTypeCol = Schema::hasColumn('item_masterlist', 'tracking_type');
+        $licenseItemIds = $licenseKeysByItem->keys()->map(fn ($id) => (int) $id)->flip();
+
+        $itemSelectCols = [
+            'im.id',
+            'im.item_name',
+            'im.sku_id',
+            'im.uom_id',
+            DB::raw("COALESCE(s.sku_code, 'NO-SKU') as sku"),
+            DB::raw("COALESCE(u.name, 'Unit') as uom_name"),
+        ];
+        if ($hasIsLicenseCol) {
+            $itemSelectCols[] = 'im.is_license';
+        }
+        if ($hasIsLicensedCol) {
+            $itemSelectCols[] = 'im.is_licensed';
+        }
+        if ($hasTrackLicenseCol) {
+            $itemSelectCols[] = 'im.track_license_key';
+        }
+        if ($hasTrackingTypeCol) {
+            $itemSelectCols[] = 'im.tracking_type';
+        }
+
         $items = DB::table('item_masterlist as im')
             ->leftJoin('sku as s', 'im.sku_id', '=', 's.id')
             ->leftJoin('uom as u', 'im.uom_id', '=', 'u.id')
             ->orderBy('im.item_name')
-            ->get([
-                'im.id',
-                'im.item_name',
-                'im.sku_id',
-                'im.uom_id',
-                DB::raw("COALESCE(s.sku_code, 'NO-SKU') as sku"),
-                DB::raw("COALESCE(u.name, 'Unit') as uom_name"),
-            ])
-            ->map(function ($item) use ($serializedItemIds) {
+            ->get($itemSelectCols)
+            ->map(function ($item) use (
+                $serializedItemIds,
+                $licenseItemIds,
+                $hasIsLicenseCol,
+                $hasIsLicensedCol,
+                $hasTrackLicenseCol,
+                $hasTrackingTypeCol
+            ) {
+                $itemId = (int) $item->id;
+                $isSerialized = $serializedItemIds->contains($itemId);
+                $isLicense = ! $isSerialized && (
+                    $licenseItemIds->has($itemId)
+                    || ($hasIsLicenseCol && ! empty($item->is_license))
+                    || ($hasIsLicensedCol && ! empty($item->is_licensed))
+                    || ($hasTrackLicenseCol && ! empty($item->track_license_key))
+                    || ($hasTrackingTypeCol && in_array(
+                        strtolower(trim((string) ($item->tracking_type ?? ''))),
+                        ['license', 'license_key', 'software_license'],
+                        true
+                    ))
+                );
+
                 return [
-                    'id' => (int) $item->id,
+                    'id' => $itemId,
                     'item_name' => $item->item_name,
                     'sku_id' => $item->sku_id,
                     'uom_id' => $item->uom_id,
                     'sku' => $item->sku,
                     'uom_name' => $item->uom_name,
-                    'is_serialized' => $serializedItemIds->contains((int) $item->id),
+                    'is_serialized' => $isSerialized,
+                    'is_license' => $isLicense,
                 ];
             });
 
@@ -319,7 +653,7 @@ class DeploymentController extends Controller
 
             $requestorPropId = $this->extractRequestorPropertyId((string) ($rec->remarks ?? ''));
             foreach ($rec->items ?? [] as $line) {
-                $remaining = max(0, (int) ($line->quantity ?? 0) - (int) ($line->returned_qty ?? 0));
+                $remaining = max(0, (int) data_get($line, 'quantity', 0) - (int) data_get($line, 'returned_qty', 0));
                 if ($remaining <= 0) {
                     continue;
                 }
@@ -331,16 +665,18 @@ class DeploymentController extends Controller
                     'borrowing_property_id' => $requestorPropId,
                     'requestor_property_id' => $requestorPropId,
                     'location_id' => $rec->location_id !== null ? (int) $rec->location_id : null,
-                    'item_id' => (int) $line->item_id,
-                    'asset_unit_id' => $line->asset_unit_id !== null ? (int) $line->asset_unit_id : null,
-                    'serial_number' => $line->assetUnit?->serial_number ?? null,
-                    'qty' => (int) $line->quantity,
-                    'returned_qty' => (int) $line->returned_qty,
+                    'item_id' => (int) data_get($line, 'item_id'),
+                    'asset_unit_id' => data_get($line, 'asset_unit_id') !== null ? (int) data_get($line, 'asset_unit_id') : null,
+                    'serial_number' => data_get($line, 'asset_unit.serial_number') ?? data_get($line, 'assetUnit.serial_number'),
+                    'license_key_id' => data_get($line, 'license_key_id') !== null ? (int) data_get($line, 'license_key_id') : null,
+                    'license_key' => data_get($line, 'license_key') ?? null,
+                    'qty' => (int) data_get($line, 'quantity', 0),
+                    'returned_qty' => (int) data_get($line, 'returned_qty', 0),
                     'remaining_qty' => $remaining,
                     'status' => $rec->status,
-                    'has_active_deployment' => (bool) ($line->line_has_active_deployment ?? $rec->has_active_deployment ?? false),
-                    'is_currently_deployed' => (bool) ($line->line_is_currently_deployed ?? $rec->is_currently_deployed ?? false),
-                    'active_deployment_ref' => $line->line_active_deployment_ref ?? $rec->active_deployment_ref ?? null,
+                    'has_active_deployment' => (bool) (data_get($line, 'line_has_active_deployment') ?? $rec->has_active_deployment ?? false),
+                    'is_currently_deployed' => (bool) (data_get($line, 'line_is_currently_deployed') ?? $rec->is_currently_deployed ?? false),
+                    'active_deployment_ref' => data_get($line, 'line_active_deployment_ref') ?? $rec->active_deployment_ref ?? null,
                 ];
             }
         }
@@ -353,6 +689,7 @@ class DeploymentController extends Controller
             'items' => $items,
             'propertyInventory' => $propertyInventory,
             'serializedUnitsByItem' => $serializedUnitsByItem,
+            'licenseKeysByItem' => $licenseKeysByItem,
             'assetUnits' => $allSerializedUnits,
             'userPropertyId' => $user?->property_id !== null ? (int) $user->property_id : '',
             'userRoles' => $this->extractUserRoles($user),
@@ -423,7 +760,7 @@ class DeploymentController extends Controller
         return $result;
     }
 
-    // Store a new deployment or pending deployment request and update inventory/unit status when deployed immediately.
+    // Store a new deployment or pending deployment request and update inventory/unit/license seat status when deployed immediately.
     public function store(Request $request)
     {
         $validated = $request->validate([
@@ -438,6 +775,7 @@ class DeploymentController extends Controller
             'items' => ['required', 'array', 'min:1'],
             'items.*.item_id' => ['required', 'integer', 'exists:item_masterlist,id'],
             'items.*.asset_unit_id' => ['nullable', 'integer', 'exists:asset_units,id'],
+            'items.*.license_key_id' => ['nullable', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
         ]);
 
@@ -471,6 +809,7 @@ class DeploymentController extends Controller
                 $qty = (int) $line['quantity'];
                 $itemId = (int) $line['item_id'];
                 $assetUnitId = ! empty($line['asset_unit_id']) ? (int) $line['asset_unit_id'] : null;
+                $licenseKeyId = ! empty($line['license_key_id']) ? (int) $line['license_key_id'] : null;
 
                 $assetUnit = null;
                 $isBorrowedUnit = false;
@@ -507,7 +846,15 @@ class DeploymentController extends Controller
                     }
                 }
 
-                if (! $isPending && ! $isBorrowedUnit) {
+                if ($licenseKeyId !== null && ! $isPending) {
+                    $this->applyLicenseSeatDeployment(
+                        licenseKeyId: $licenseKeyId,
+                        itemId: $itemId,
+                        propertyId: $propertyId,
+                        qty: $qty,
+                        errorKey: "items.$index.quantity"
+                    );
+                } elseif (! $isPending && ! $isBorrowedUnit) {
                     if ($propertyId === null) {
                         $mainStock = MainInventory::where('item_id', $itemId)
                             ->lockForUpdate()
@@ -559,12 +906,18 @@ class DeploymentController extends Controller
                     }
                 }
 
-                $deployment->items()->create([
+                // Persist license_key_id when the column exists on item_deployment_items.
+                $lineAttributes = [
                     'item_id' => $itemId,
                     'asset_unit_id' => $assetUnitId,
                     'quantity' => $qty,
                     'returned_qty' => 0,
-                ]);
+                ];
+                if ($licenseKeyId !== null && Schema::hasColumn('item_deployment_items', 'license_key_id')) {
+                    $lineAttributes['license_key_id'] = $licenseKeyId;
+                }
+
+                $deployment->items()->create($lineAttributes);
             }
 
             $propertyName = $this->resolvePropertyName($propertyId);
@@ -650,9 +1003,11 @@ class DeploymentController extends Controller
         }
 
         DB::transaction(function () use ($deployment, $validated, $nextPropertyId, $nextLocationId, $user) {
+            $deployment->refresh();
             $deployment->load('items');
             $oldStatus = (string) $deployment->status;
-            $isBorrowing = $deployment->record_type === 'Borrowing';
+            $isBorrowing = strcasecmp((string) ($deployment->record_type ?? ''), 'Borrowing') === 0;
+            $hasLicenseCol = Schema::hasColumn('item_deployment_items', 'license_key_id');
 
             // Disable timestamps and omit updated_at because item_deployments has no updated_at column.
             $targetStatus = (string) $validated['status'];
@@ -681,17 +1036,29 @@ class DeploymentController extends Controller
                 ]);
 
             $deployment->refresh();
+            $deployment->load('items');
             $nextStatus = (string) $deployment->status;
             $wasStockDeducted = in_array($oldStatus, ['Approved', 'Deployed', 'Borrowed', 'Partially Returned'], true);
 
-            // Deduct stock and sync serialized unit status when a pending deployment moves to Deployed.
+            // Deduct stock/license seats and sync serialized unit status when a pending deployment moves to Deployed.
             if (! $isBorrowing && $oldStatus === 'Pending' && $nextStatus === 'Deployed') {
                 foreach ($deployment->items as $index => $line) {
                     $qty = (int) $line->quantity;
                     $itemId = (int) $line->item_id;
                     $assetUnitId = ! empty($line->asset_unit_id) ? (int) $line->asset_unit_id : null;
+                    $lineLicenseId = ($hasLicenseCol && ! empty($line->license_key_id))
+                        ? (int) $line->license_key_id
+                        : null;
 
-                    if ($nextPropertyId === null) {
+                    if ($lineLicenseId !== null) {
+                        $this->applyLicenseSeatDeployment(
+                            licenseKeyId: $lineLicenseId,
+                            itemId: $itemId,
+                            propertyId: $nextPropertyId,
+                            qty: $qty,
+                            errorKey: "items.$index.quantity"
+                        );
+                    } elseif ($nextPropertyId === null) {
                         $mainStock = MainInventory::where('item_id', $itemId)
                             ->lockForUpdate()
                             ->first();
@@ -810,6 +1177,13 @@ class DeploymentController extends Controller
             if ($nextStatus === 'Cancelled' && $wasStockDeducted) {
                 foreach ($deployment->items as $line) {
                     $unreturnedQty = max(0, (int) $line->quantity - (int) $line->returned_qty);
+                    $lineLicenseId = ($hasLicenseCol && ! empty($line->license_key_id))
+                        ? (int) $line->license_key_id
+                        : null;
+
+                    if ($lineLicenseId !== null && $unreturnedQty > 0) {
+                        $this->restoreLicenseSeatUsage($lineLicenseId, $unreturnedQty);
+                    }
 
                     if ($unreturnedQty > 0) {
                         if ($nextPropertyId === null) {
@@ -991,6 +1365,7 @@ class DeploymentController extends Controller
             $deployment->load('items.assetUnit');
             $itemsById = $deployment->items->keyBy('id');
             $isBorrowingRecord = strcasecmp((string) ($deployment->record_type ?? ''), 'Borrowing') === 0;
+            $hasLicenseCol = Schema::hasColumn('item_deployment_items', 'license_key_id');
 
             // Only allow damaged replacement returns on Borrowing records.
             $returnCondition = ($isBorrowingRecord && ($validated['return_condition'] ?? 'normal') === 'damaged_replacement')
@@ -1071,6 +1446,13 @@ class DeploymentController extends Controller
 
                 $line->increment('returned_qty', $returnQty);
                 $line->refresh();
+
+                $lineLicenseId = ($hasLicenseCol && ! empty($line->license_key_id))
+                    ? (int) $line->license_key_id
+                    : null;
+                if ($lineLicenseId !== null) {
+                    $this->restoreLicenseSeatUsage($lineLicenseId, $returnQty);
+                }
 
                 $lenderPropertyId = $this->resolveLenderPropertyId(
                     $deployment,
@@ -1318,6 +1700,7 @@ class DeploymentController extends Controller
             $recordLabel = strtolower($deployment->record_type ?: 'deployment');
             $propertyName = $this->resolvePropertyName($deploymentPropertyId);
             $wasStockDeducted = in_array((string) $deployment->status, ['Approved', 'Deployed', 'Borrowed', 'Partially Returned'], true);
+            $hasLicenseCol = Schema::hasColumn('item_deployment_items', 'license_key_id');
             $itemsSummary = $this->formatLineItemsSummary(
                 $deployment->items
                     ->map(fn ($line) => [
@@ -1330,6 +1713,13 @@ class DeploymentController extends Controller
 
             foreach ($deployment->items as $line) {
                 $unreturnedQty = max(0, (int) $line->quantity - (int) $line->returned_qty);
+                $lineLicenseId = ($hasLicenseCol && ! empty($line->license_key_id))
+                    ? (int) $line->license_key_id
+                    : null;
+
+                if ($wasStockDeducted && $lineLicenseId !== null && $unreturnedQty > 0) {
+                    $this->restoreLicenseSeatUsage($lineLicenseId, $unreturnedQty);
+                }
 
                 if ($wasStockDeducted && $unreturnedQty > 0) {
                     if ($deploymentPropertyId === null) {

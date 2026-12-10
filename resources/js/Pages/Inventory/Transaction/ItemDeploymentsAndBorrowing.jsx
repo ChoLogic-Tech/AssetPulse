@@ -9,6 +9,7 @@ import {
   Search,
   MapPin,
   Cpu,
+  KeyRound,
   Package,
   Eye,
 } from 'lucide-react';
@@ -228,8 +229,25 @@ function parseRequestorPropertyId(rec, properties = [], locations = []) {
   return '';
 }
 
+// Build a map of license_id -> license_key from licenseKeysByItem so rows always display the key text.
+function buildLicenseKeyMap(licenseKeysByItem) {
+  const map = new Map();
+  const list = Array.isArray(licenseKeysByItem)
+    ? licenseKeysByItem
+    : licenseKeysByItem && typeof licenseKeysByItem === 'object'
+    ? Object.values(licenseKeysByItem).flat()
+    : [];
+
+  for (const lic of list) {
+    if (!lic || lic.id === undefined || lic.id === null) continue;
+    const keyText = lic.license_key || lic.key || lic.serial_number || `Key #${lic.id}`;
+    map.set(String(lic.id), String(keyText));
+  }
+  return map;
+}
+
 // Flatten records into individual item rows for the table.
-function normalizeRows(sourceRows = [], properties = [], locations = []) {
+function normalizeRows(sourceRows = [], properties = [], locations = [], licenseKeyMap = new Map()) {
   const rows = [];
 
   for (const rec of Array.isArray(sourceRows) ? sourceRows : []) {
@@ -255,9 +273,16 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
     if (Array.isArray(rec.items) && rec.items.length > 0) {
       rec.items.forEach((line, idx) => {
         const unit = line.assetUnit || line.asset_unit || null;
+        const lic = line.licenseKey || line.license_key_record || null;
         const itemObj = line.item || null;
         const unitId = line.asset_unit_id || unit?.id || null;
         const serialNo = line.serial_number || unit?.serial_number || null;
+        const licenseKeyId = line.license_key_id || lic?.id || null;
+        const licenseKeyVal =
+          line.license_key ||
+          lic?.license_key ||
+          lic?.key ||
+          (licenseKeyId ? licenseKeyMap.get(String(licenseKeyId)) || null : null);
         const unitStatus =
           line.line_unit_status ??
           line.unit_status ??
@@ -265,7 +290,6 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
           unit?.status ??
           (isBorrowing ? null : rec.unit_status ?? rec.asset_status) ??
           null;
-        // Use per-line deployment flags on Borrowing rows so one deployed unit only blocks its own row.
         const lineHasActiveDeployment = isBorrowing
           ? Boolean(line.line_has_active_deployment ?? line.has_active_deployment ?? false)
           : Boolean(line.has_active_deployment ?? hasActiveDeployment);
@@ -275,7 +299,6 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
         const lineActiveDeploymentRef = isBorrowing
           ? (line.line_active_deployment_ref ?? line.active_deployment_ref ?? null)
           : (line.active_deployment_ref ?? activeDeploymentRef);
-        // Reflect parent status changes on child lines when the deployment is cancelled or deployed.
         const lineStatus = isParentCancelled
           ? 'Cancelled'
           : isParentDeployed
@@ -321,8 +344,11 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
             itemObj?.item_name ||
             (line.item_id ? `Item #${line.item_id}` : 'Item'),
           is_serialized: Boolean(line.is_serialized ?? (serialNo || unitId)),
+          is_license_key: Boolean(line.is_license_key || licenseKeyVal || licenseKeyId),
           asset_unit_id: unitId,
           serial_number: serialNo,
+          license_key_id: licenseKeyId,
+          license_key: licenseKeyVal,
           qty: line.qty ?? line.quantity ?? 1,
           returned_qty: line.returned_qty ?? 0,
           uom_name: line.uom_name || itemObj?.uom_name || 'Unit',
@@ -330,8 +356,15 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
       });
     } else {
       const unit = rec.assetUnit || rec.asset_unit || null;
+      const lic = rec.licenseKey || rec.license_key_record || null;
       const unitId = rec.asset_unit_id || unit?.id || null;
       const serialNo = rec.serial_number || unit?.serial_number || null;
+      const licenseKeyId = rec.license_key_id || lic?.id || null;
+      const licenseKeyVal =
+        rec.license_key ||
+        lic?.license_key ||
+        lic?.key ||
+        (licenseKeyId ? licenseKeyMap.get(String(licenseKeyId)) || null : null);
       const unitStatus = rec.unit_status ?? rec.asset_status ?? unit?.status ?? null;
 
       rows.push({
@@ -373,8 +406,11 @@ function normalizeRows(sourceRows = [], properties = [], locations = []) {
           rec.item?.item_name ||
           (rec.item_id ? `Item #${rec.item_id}` : 'Item'),
         is_serialized: Boolean(rec.is_serialized ?? (serialNo || unitId)),
+        is_license_key: Boolean(rec.is_license_key ?? (licenseKeyVal || licenseKeyId)),
         asset_unit_id: unitId,
         serial_number: serialNo,
+        license_key_id: licenseKeyId,
+        license_key: licenseKeyVal,
         qty: rec.qty ?? rec.quantity ?? 1,
         returned_qty: rec.returned_qty ?? 0,
         uom_name: rec.uom_name || 'Unit',
@@ -407,6 +443,7 @@ export default function ItemDeploymentsAndBorrowing({
   items = [],
   propertyInventory = [],
   serializedUnitsByItem = {},
+  licenseKeysByItem = {},
   locations = [],
   properties = [],
   userPropertyId = '',
@@ -428,10 +465,12 @@ export default function ItemDeploymentsAndBorrowing({
     return String(userPropertyId);
   }, [userPropertyId]);
 
+  const licenseKeyMap = useMemo(() => buildLicenseKeyMap(licenseKeysByItem), [licenseKeysByItem]);
+
   const allNormalizedRows = useMemo(() => {
     const rawSource = Array.isArray(records) && records.length > 0 ? records : borrowings;
-    return normalizeRows(rawSource, properties, locations);
-  }, [records, borrowings, properties, locations]);
+    return normalizeRows(rawSource, properties, locations, licenseKeyMap);
+  }, [records, borrowings, properties, locations, licenseKeyMap]);
 
   // Always derive the open modal row from the latest normalized rows so status and remarks stay fresh.
   const selectedDetailRow = useMemo(() => {
@@ -511,6 +550,7 @@ export default function ItemDeploymentsAndBorrowing({
         String(row.processed_by_name ?? '').toLowerCase().includes(q) ||
         String(row.item_name ?? '').toLowerCase().includes(q) ||
         String(row.serial_number ?? '').toLowerCase().includes(q) ||
+        String(row.license_key ?? '').toLowerCase().includes(q) ||
         String(row.location_name ?? '').toLowerCase().includes(q) ||
         displayStatus.toLowerCase().includes(q);
 
@@ -661,8 +701,8 @@ export default function ItemDeploymentsAndBorrowing({
       },
     });
   };
-
   return (
+    
     <AuthenticatedLayout pageTitle={['Inventory', 'Item Deployment & Borrowing']}>
       <Head title="Item Deployment & Borrowing" />
 
@@ -699,7 +739,7 @@ export default function ItemDeploymentsAndBorrowing({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search ref, borrower, user, item, serial, or location..."
+              placeholder="Search ref, borrower, user, item, serial, key, or location..."
               className="w-full pl-9 pr-4 py-2 text-sm border border-slate-200 rounded-lg outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20"
             />
           </div>
@@ -742,6 +782,7 @@ export default function ItemDeploymentsAndBorrowing({
                 {filteredRecords.length > 0 ? (
                   filteredRecords.map((row) => {
                     const isSerialized = Boolean(row.is_serialized);
+                    const isLicenseKey = Boolean(row.is_license_key);
                     const isBorrowing = row.record_type === 'Borrowing';
                     const displayStatus = resolveDisplayStatus(row);
                     const badgeStyle =
@@ -761,6 +802,16 @@ export default function ItemDeploymentsAndBorrowing({
                                 </span>
                                 <span className="font-mono text-xs text-slate-700">
                                   {row.serial_number || `Unit #${row.asset_unit_id}`}
+                                </span>
+                              </>
+                            ) : isLicenseKey ? (
+                              <>
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200/80 font-semibold text-[11px] text-violet-700">
+                                  <KeyRound className="w-3 h-3" />
+                                  License Key
+                                </span>
+                                <span className="font-mono text-xs text-slate-700">
+                                  {row.license_key || `Key #${row.license_key_id}`}
                                 </span>
                               </>
                             ) : (
@@ -848,6 +899,7 @@ export default function ItemDeploymentsAndBorrowing({
           items={items}
           propertyInventory={propertyInventory}
           serializedUnitsByItem={serializedUnitsByItem}
+          licenseKeysByItem={licenseKeysByItem}
           pendingAssetUnitIds={pendingAssetUnitIds}
           locations={locations}
           properties={properties}

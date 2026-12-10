@@ -14,11 +14,13 @@ function resolveRouteUrl(name, fallback, params = null) {
   return fallback;
 }
 
+// Include license_key_id on each line while keeping existing item_id, asset_unit_id, and qty fields.
 function createEmptyLine() {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     item_id: '',
     asset_unit_id: '',
+    license_key_id: '',
     qty: 1,
   };
 }
@@ -49,6 +51,52 @@ function getUnitPropertyId(unit) {
     unit?.property?.id ??
     ''
   );
+}
+
+// Check if an item uses license keys instead of plain quantity or hardware serials.
+function isLicenseKeyItem(item) {
+  return Boolean(
+    item?.is_license ||
+      item?.is_licensed ||
+      item?.has_license_key ||
+      item?.track_license_key ||
+      String(item?.tracking_type ?? '').trim().toLowerCase() === 'license' ||
+      String(item?.tracking_type ?? '').trim().toLowerCase() === 'license_key'
+  );
+}
+
+function getLicenseStatusTone(status) {
+  const normalized = String(status ?? '').trim().toLowerCase();
+  if (normalized === 'active' || normalized === 'available') return 'active';
+  if (normalized.startsWith('suspend')) return 'suspend';
+  if (normalized.startsWith('expir') || normalized === 'revoked') return 'expired';
+  return 'default';
+}
+
+function formatLicenseSeatsText(lic) {
+  if (lic?.seats_label) return String(lic.seats_label);
+
+  const used =
+    lic?.used_seats ??
+    lic?.seats_used ??
+    lic?.assigned_seats ??
+    lic?.active_seats ??
+    null;
+  const total =
+    lic?.total_seats ??
+    lic?.seats_total ??
+    lic?.seats ??
+    lic?.max_seats ??
+    lic?.seat_limit ??
+    null;
+
+  if (used !== null && used !== undefined && total !== null && total !== undefined) {
+    return `${used}/${total} seats`;
+  }
+  if (total !== null && total !== undefined) {
+    return `0/${total} seats`;
+  }
+  return '';
 }
 
 function isBorrowedUnitStatus(unit) {
@@ -294,6 +342,16 @@ function SearchableSelect({
                 const availCount = Number(opt.availableCount ?? opt.availableQty ?? 0);
                 const borrowedCount = Number(opt.borrowedCount ?? 0);
                 const isBorrowedTone = opt.tone === 'borrowed';
+                const statusColorClass =
+                  opt.statusTone === 'active'
+                    ? 'text-emerald-700 font-semibold'
+                    : opt.statusTone === 'suspend'
+                    ? 'text-amber-700 font-semibold'
+                    : opt.statusTone === 'expired'
+                    ? 'text-rose-700 font-semibold'
+                    : isBorrowedTone
+                    ? 'text-sky-600 font-medium'
+                    : 'text-slate-500';
 
                 return (
                   <button
@@ -315,11 +373,7 @@ function SearchableSelect({
                       {(opt.sublabel || availCount > 0 || borrowedCount > 0) && (
                         <div className="text-[11px] text-slate-400 truncate mt-0.5 flex flex-wrap items-center gap-x-1.5">
                           {opt.sublabel && (
-                            <span
-                              className={
-                                isBorrowedTone ? 'text-sky-600 font-medium' : 'text-slate-500'
-                              }
-                            >
+                            <span className={statusColorClass}>
                               {opt.sublabel}
                             </span>
                           )}
@@ -359,6 +413,7 @@ export function ItemDeploymentBorrowingModal({
   items = [],
   propertyInventory = [],
   serializedUnitsByItem = {},
+  licenseKeysByItem = {},
   pendingAssetUnitIds = [],
   locations = [],
   properties = [],
@@ -485,6 +540,22 @@ export function ItemDeploymentBorrowingModal({
     return [];
   }, [serializedUnitsByItem]);
 
+  // Flatten license keys grouped by item_id or provided as an array.
+  const allLicenseKeys = useMemo(() => {
+    if (Array.isArray(licenseKeysByItem)) {
+      return licenseKeysByItem;
+    }
+    if (licenseKeysByItem && typeof licenseKeysByItem === 'object') {
+      return Object.entries(licenseKeysByItem).flatMap(([key, list]) =>
+        (Array.isArray(list) ? list : []).map((lic) => ({
+          ...lic,
+          item_id: lic.item_id ?? lic.item?.id ?? key,
+        }))
+      );
+    }
+    return [];
+  }, [licenseKeysByItem]);
+
   const borrowedContext = useMemo(() => {
     const borrowedUnitIdSet = new Set();
     const borrowedSerialSet = new Set();
@@ -589,6 +660,7 @@ export function ItemDeploymentBorrowingModal({
         map.set(key, {
           inventoryQty: 0,
           availableUnitCount: 0,
+          availableLicenseCount: 0,
           borrowedUnitCount: 0,
           borrowedNonSerializedQty: 0,
           totalCount: 0,
@@ -633,6 +705,29 @@ export function ItemDeploymentBorrowingModal({
       }
     }
 
+    // Count available license keys per item on the active property (including central/unassigned property licenses).
+    for (const lic of allLicenseKeys) {
+      const key = String(lic.item_id ?? lic.item?.id ?? '');
+      if (!key) continue;
+
+      const statusLower = String(lic.status ?? '').trim().toLowerCase();
+      if (
+        statusLower === 'disposed' ||
+        statusLower === 'lost' ||
+        statusLower === 'expired' ||
+        statusLower === 'revoked' ||
+        statusLower === 'deployed' ||
+        statusLower.includes('borrowed')
+      ) {
+        continue;
+      }
+
+      const licPropId = String(getUnitPropertyId(lic));
+      if ((!licPropId || licPropId === String(activeStockPropertyId)) && !lic.location_id) {
+        ensureEntry(key).availableLicenseCount += 1;
+      }
+    }
+
     for (const [key, bQty] of borrowedContext.borrowedNonSerializedByItem.entries()) {
       ensureEntry(key).borrowedNonSerializedQty += bQty;
     }
@@ -641,6 +736,7 @@ export function ItemDeploymentBorrowingModal({
       entry.totalCount =
         entry.inventoryQty +
         entry.availableUnitCount +
+        entry.availableLicenseCount +
         entry.borrowedUnitCount +
         entry.borrowedNonSerializedQty;
     }
@@ -649,6 +745,7 @@ export function ItemDeploymentBorrowingModal({
   }, [
     propertyInventory,
     allSerializedUnits,
+    allLicenseKeys,
     borrowedContext,
     activeStockPropertyId,
     pendingUnitSet,
@@ -665,21 +762,30 @@ export function ItemDeploymentBorrowingModal({
           const summary = propertyItemSummaryById.get(String(item.id));
           return (
             Number(summary?.inventoryQty ?? 0) > 0 ||
-            Number(summary?.availableUnitCount ?? 0) > 0
+            Number(summary?.availableUnitCount ?? 0) > 0 ||
+            Number(summary?.availableLicenseCount ?? 0) > 0
           );
         })
         .map((item) => {
           const summary = propertyItemSummaryById.get(String(item.id)) || {
             inventoryQty: 0,
             availableUnitCount: 0,
+            availableLicenseCount: 0,
           };
+          const usesLicense = isLicenseKeyItem(item);
           const availQty = item.is_serialized
             ? summary.availableUnitCount
+            : usesLicense
+            ? summary.availableLicenseCount || summary.inventoryQty
             : summary.inventoryQty;
           return {
             value: String(item.id),
             label: item.item_name,
-            sublabel: item.is_serialized ? 'Serialized' : 'Non-Serialized',
+            sublabel: item.is_serialized
+              ? 'Serialized'
+              : usesLicense
+              ? 'License Key'
+              : 'Non-Serialized',
             availableCount: availQty,
             borrowedCount: 0,
             availableLabel: `Available in ${activePropertyName}: ${availQty}`,
@@ -691,7 +797,11 @@ export function ItemDeploymentBorrowingModal({
       return list.map((item) => ({
         value: String(item.id),
         label: item.item_name,
-        sublabel: item.is_serialized ? 'Serialized' : 'Non-Serialized',
+        sublabel: item.is_serialized
+          ? 'Serialized'
+          : isLicenseKeyItem(item)
+          ? 'License Key'
+          : 'Non-Serialized',
         availableCount: 0,
         borrowedCount: 0,
       }));
@@ -703,12 +813,16 @@ export function ItemDeploymentBorrowingModal({
         const summary = propertyItemSummaryById.get(String(item.id)) || {
           inventoryQty: 0,
           availableUnitCount: 0,
+          availableLicenseCount: 0,
           borrowedUnitCount: 0,
           borrowedNonSerializedQty: 0,
         };
 
+        const usesLicense = isLicenseKeyItem(item);
         const availCount = item.is_serialized
           ? summary.availableUnitCount
+          : usesLicense
+          ? summary.availableLicenseCount || summary.inventoryQty
           : summary.inventoryQty;
         const borrowedCount = item.is_serialized
           ? summary.borrowedUnitCount
@@ -717,7 +831,11 @@ export function ItemDeploymentBorrowingModal({
         return {
           value: String(item.id),
           label: item.item_name,
-          sublabel: item.is_serialized ? 'Serialized' : 'Non-Serialized',
+          sublabel: item.is_serialized
+            ? 'Serialized'
+            : usesLicense
+            ? 'License Key'
+            : 'Non-Serialized',
           availableCount: availCount,
           borrowedCount,
           availableLabel: `Available: ${availCount}`,
@@ -761,6 +879,54 @@ export function ItemDeploymentBorrowingModal({
     });
   };
 
+  // Filter license keys for the chosen item and active property.
+  const getLicenseKeysForItem = (itemId) => {
+    if (!itemId) return [];
+    const list = allLicenseKeys.filter(
+      (lic) => String(lic.item_id ?? lic.item?.id ?? '') === String(itemId)
+    );
+
+    if (!activeStockPropertyId) {
+      return list.filter((lic) => {
+        const status = String(lic.status ?? '').trim().toLowerCase();
+        return !['disposed', 'lost', 'expired', 'revoked', 'deployed'].includes(status);
+      });
+    }
+
+    return list.filter((lic) => {
+      const status = String(lic.status ?? '').trim().toLowerCase();
+      if (
+        status === 'disposed' ||
+        status === 'lost' ||
+        status === 'expired' ||
+        status === 'revoked' ||
+        status === 'deployed'
+      ) {
+        return false;
+      }
+
+      const licPropId = String(getUnitPropertyId(lic));
+      const sameProp = !licPropId || licPropId === String(activeStockPropertyId);
+      const hasLocation = Boolean(lic.location_id);
+
+      if (isBorrowing) {
+        return sameProp && !hasLocation && !status.includes('borrowed');
+      }
+
+      return sameProp && !hasLocation;
+    });
+  };
+
+  const getLicenseRemainingSeats = (lic) => {
+    if (!lic) return null;
+    const rawTotal = lic.total_seats ?? lic.seats_total ?? lic.seats ?? null;
+    if (rawTotal === null || rawTotal === undefined || rawTotal === '') return null;
+    const total = Number(rawTotal);
+    if (!Number.isFinite(total) || total <= 0) return null;
+    const used = Number(lic.used_seats ?? lic.seats_used ?? 0) || 0;
+    return Math.max(0, total - used);
+  };
+
   const handleAddLine = () => {
     setLines((prev) => [...prev, createEmptyLine()]);
   };
@@ -776,8 +942,22 @@ export function ItemDeploymentBorrowingModal({
         const updated = { ...line, ...patch };
         const selectedItem = getItemById(updated.item_id);
         const units = getUnitsForItem(updated.item_id);
-        if (selectedItem?.is_serialized || units.length > 0) {
+        const licenses = getLicenseKeysForItem(updated.item_id);
+        const isSerialized = Boolean(selectedItem?.is_serialized || units.length > 0);
+        const usesLicenseKey =
+          !isSerialized && Boolean(isLicenseKeyItem(selectedItem) || licenses.length > 0);
+
+        if (isSerialized) {
           updated.qty = 1;
+        } else if (usesLicenseKey && updated.license_key_id) {
+          const selectedLic = licenses.find(
+            (lic) => String(lic.id) === String(updated.license_key_id)
+          );
+          const remaining = getLicenseRemainingSeats(selectedLic);
+          const currentQty = Math.max(1, Number(updated.qty) || 1);
+          if (remaining !== null && remaining > 0 && currentQty > remaining) {
+            updated.qty = remaining;
+          }
         }
         return updated;
       })
@@ -823,20 +1003,34 @@ export function ItemDeploymentBorrowingModal({
       return;
     }
 
+    let missingLicenseItemName = null;
     const validLines = lines
       .filter((l) => l.item_id)
       .map((l) => {
         const item = getItemById(l.item_id);
         const units = getUnitsForItem(l.item_id);
-        const isSerialized = Boolean(item?.is_serialized || units.length > 0);
+        const licenses = getLicenseKeysForItem(l.item_id);
+        const isSerialized = Boolean(selectedItemOrItemIsSerialized(item, units));
+        const usesLicenseKey = !isSerialized && Boolean(isLicenseKeyItem(item) || licenses.length > 0);
+
+        if (usesLicenseKey && licenses.length > 0 && !l.license_key_id && !missingLicenseItemName) {
+          missingLicenseItemName = item?.item_name || 'licensed item';
+        }
+
         const qty = isSerialized ? 1 : Math.max(1, Number(l.qty) || 1);
         return {
           item_id: Number(l.item_id),
           asset_unit_id: isSerialized && l.asset_unit_id ? Number(l.asset_unit_id) : null,
+          license_key_id: usesLicenseKey && l.license_key_id ? Number(l.license_key_id) : null,
           quantity: qty,
           qty,
         };
       });
+
+    if (missingLicenseItemName) {
+      toast.error(`Please select a license key for ${missingLicenseItemName}.`);
+      return;
+    }
 
     if (validLines.length === 0) {
       toast.error('Add at least one item before saving.');
@@ -884,6 +1078,10 @@ export function ItemDeploymentBorrowingModal({
       }
     );
   };
+
+  function selectedItemOrItemIsSerialized(item, units) {
+    return Boolean(item?.is_serialized || (Array.isArray(units) && units.length > 0));
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-3 sm:p-5">
@@ -1107,7 +1305,11 @@ export function ItemDeploymentBorrowingModal({
             {lines.map((line) => {
               const selectedItem = getItemById(line.item_id);
               const units = getUnitsForItem(line.item_id);
+              const licenses = getLicenseKeysForItem(line.item_id);
               const isSerialized = Boolean(selectedItem?.is_serialized || units.length > 0);
+              const usesLicenseKey =
+                !isSerialized && Boolean(isLicenseKeyItem(selectedItem) || licenses.length > 0);
+
               const unitOptions = units.map((unit) => {
                 const borrowed = isUnitBorrowedForProperty(unit);
                 const stateLabel = unit.display_state || unit.status || 'Available';
@@ -1119,6 +1321,27 @@ export function ItemDeploymentBorrowingModal({
                 };
               });
 
+              const licenseOptions = licenses.map((lic) => {
+                const statusLabel = lic.status || lic.seat_type || 'Active';
+                const seatsText = formatLicenseSeatsText(lic);
+                return {
+                  value: String(lic.id),
+                  label: lic.license_key || lic.key || lic.serial_number || `License #${lic.id}`,
+                  sublabel: seatsText ? `${statusLabel} • ${seatsText}` : statusLabel,
+                  statusTone: getLicenseStatusTone(statusLabel),
+                  tone: 'available',
+                };
+              });
+
+              const selectedLicenseObj = usesLicenseKey
+                ? licenses.find((lic) => String(lic.id) === String(line.license_key_id)) || null
+                : null;
+              const remainingLicenseSeats = getLicenseRemainingSeats(selectedLicenseObj);
+              const maxLicenseQty =
+                remainingLicenseSeats !== null && remainingLicenseSeats > 0
+                  ? remainingLicenseSeats
+                  : undefined;
+
               return (
                 <div
                   key={line.id}
@@ -1128,7 +1351,7 @@ export function ItemDeploymentBorrowingModal({
                       : 'bg-slate-50/90 border-slate-200/80'
                   }`}
                 >
-                  <div className={isSerialized ? 'sm:col-span-5' : 'sm:col-span-7'}>
+                  <div className={isSerialized ? 'sm:col-span-5' : usesLicenseKey ? 'sm:col-span-4' : 'sm:col-span-7'}>
                     <SearchableSelect
                       options={itemOptions}
                       value={line.item_id}
@@ -1136,6 +1359,7 @@ export function ItemDeploymentBorrowingModal({
                         handleLineChange(line.id, {
                           item_id: val,
                           asset_unit_id: '',
+                          license_key_id: '',
                         })
                       }
                       placeholder={
@@ -1161,6 +1385,44 @@ export function ItemDeploymentBorrowingModal({
                         accent={accent}
                       />
                     </div>
+                  ) : usesLicenseKey ? (
+                    <>
+                      <div className="sm:col-span-4">
+                        <SearchableSelect
+                          options={licenseOptions}
+                          value={line.license_key_id}
+                          onChange={(val) => handleLineChange(line.id, { license_key_id: val })}
+                          placeholder="Select license key..."
+                          searchPlaceholder="Search license key..."
+                          mono
+                          accent={accent}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <input
+                          type="number"
+                          min="1"
+                          max={maxLicenseQty}
+                          value={line.qty}
+                          title={
+                            maxLicenseQty !== undefined
+                              ? `Seats to deploy (Max available: ${maxLicenseQty})`
+                              : 'Seats to deploy'
+                          }
+                          onChange={(e) => {
+                            const raw = Math.max(1, Number(e.target.value) || 1);
+                            const clamped =
+                              maxLicenseQty !== undefined ? Math.min(raw, maxLicenseQty) : raw;
+                            handleLineChange(line.id, { qty: clamped });
+                          }}
+                          className={`w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-900 font-mono outline-none ${
+                            isBorrowing
+                              ? 'focus:border-sky-500 focus:ring-2 focus:ring-sky-500/15'
+                              : 'focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/15'
+                          }`}
+                        />
+                      </div>
+                    </>
                   ) : (
                     <div className="sm:col-span-3">
                       <input
