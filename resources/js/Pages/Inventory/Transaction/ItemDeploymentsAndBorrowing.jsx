@@ -701,8 +701,8 @@ export default function ItemDeploymentsAndBorrowing({
       },
     });
   };
+
   return (
-    
     <AuthenticatedLayout pageTitle={['Inventory', 'Item Deployment & Borrowing']}>
       <Head title="Item Deployment & Borrowing" />
 

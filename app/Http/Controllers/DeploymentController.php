@@ -8,6 +8,7 @@ use App\Models\Location;
 use App\Models\MainInventory;
 use App\Models\Property;
 use App\Models\Property_inventory;
+use Carbon\Carbon;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -57,6 +58,51 @@ class DeploymentController extends Controller
         return null;
     }
 
+    // Check if an item_masterlist entry is configured as a software license / license-key item.
+    private function isLicensedMasterItem(int $itemId): bool
+    {
+        if ($itemId <= 0 || ! Schema::hasTable('item_masterlist')) {
+            return false;
+        }
+
+        $selectCols = ['id'];
+        foreach (['is_license', 'is_licensed', 'has_license_key', 'track_license_key', 'tracking_type'] as $col) {
+            if (Schema::hasColumn('item_masterlist', $col)) {
+                $selectCols[] = $col;
+            }
+        }
+
+        $item = DB::table('item_masterlist')
+            ->where('id', $itemId)
+            ->first($selectCols);
+
+        if (! $item) {
+            return false;
+        }
+
+        foreach (['is_license', 'is_licensed', 'has_license_key', 'track_license_key'] as $flagCol) {
+            if (isset($item->{$flagCol}) && ! empty($item->{$flagCol})) {
+                return true;
+            }
+        }
+
+        if (isset($item->tracking_type)) {
+            $tracking = strtolower(trim((string) $item->tracking_type));
+            if (in_array($tracking, ['license', 'license_key', 'software_license'], true)) {
+                return true;
+            }
+        }
+
+        $licenseTable = $this->resolveSoftwareLicenseTable();
+        if ($licenseTable !== null && Schema::hasColumn($licenseTable, 'item_id')) {
+            return DB::table($licenseTable)
+                ->where('item_id', $itemId)
+                ->exists();
+        }
+
+        return false;
+    }
+
     private function resolveUsedSeatsColumn(string $table): ?string
     {
         return collect(['seats_used', 'used_seats', 'assigned_seats', 'active_seats'])
@@ -67,6 +113,56 @@ class DeploymentController extends Controller
     {
         return collect(['seats_total', 'total_seats', 'seats', 'max_seats', 'seat_limit'])
             ->first(fn ($col) => Schema::hasColumn($table, $col));
+    }
+
+    // Check if a license record is expired by status or past renewal/expiration date while keeping Expiring Soon allowed.
+    private function isLicenseRecordExpired(object $license): bool
+    {
+        $status = strtolower(trim((string) ($license->status ?? '')));
+        if ($status === 'expired') {
+            return true;
+        }
+
+        $dateVal = $license->renewal_date ?? $license->expiration_date ?? null;
+        if (! empty($dateVal)) {
+            try {
+                if (Carbon::parse((string) $dateVal)->startOfDay()->lt(now()->startOfDay())) {
+                    return true;
+                }
+            } catch (\Throwable) {
+                // Ignore unparseable date strings and rely on status.
+            }
+        }
+
+        return false;
+    }
+
+    // Check if all seats on a license record are occupied (e.g. 2/2 seats), even when status is Active.
+    private function isLicenseSeatCapacityFull(object $license): bool
+    {
+        $table = $this->resolveSoftwareLicenseTable();
+        if ($table === null) {
+            return false;
+        }
+
+        $usedCol = $this->resolveUsedSeatsColumn($table);
+        $totalCol = $this->resolveTotalSeatsColumn($table);
+
+        $usedVal = $usedCol !== null && isset($license->{$usedCol})
+            ? $license->{$usedCol}
+            : ($license->used_seats ?? null);
+        $totalVal = $totalCol !== null && isset($license->{$totalCol})
+            ? $license->{$totalCol}
+            : ($license->total_seats ?? null);
+
+        if ($totalVal === null || (int) $totalVal <= 0) {
+            return false;
+        }
+
+        $used = $usedVal !== null ? (int) $usedVal : 0;
+        $total = (int) $totalVal;
+
+        return $used >= $total;
     }
 
     // Build a lookup map [license_id => ['license_key' => ..., 'status' => ..., 'item_id' => ...]] from the license table.
@@ -109,7 +205,7 @@ class DeploymentController extends Controller
         return $lookup;
     }
 
-    // Increment seats_used (validating against seats_total) and decrease inventory qty for a deployed license key.
+    // Validate license is not expired or seat-full, increment seats_used, and sync inventory qty on deployment.
     private function applyLicenseSeatDeployment(
         int $licenseKeyId,
         int $itemId,
@@ -136,6 +232,23 @@ class DeploymentController extends Controller
         if (! $license) {
             throw ValidationException::withMessages([
                 $errorKey => 'Selected software license was not found.',
+            ]);
+        }
+
+        // Block deploying expired or inactive licenses; Expiring Soon remains allowed.
+        $statusLower = strtolower(trim((string) ($license->status ?? 'Active')));
+        if (
+            $this->isLicenseRecordExpired($license)
+            || in_array($statusLower, ['revoked', 'cancelled', 'canceled', 'suspended', 'disposed', 'lost'], true)
+        ) {
+            throw ValidationException::withMessages([
+                $errorKey => 'Expired or inactive software licenses cannot be deployed.',
+            ]);
+        }
+
+        if ($this->isLicenseSeatCapacityFull($license)) {
+            throw ValidationException::withMessages([
+                $errorKey => 'All seats for this software license are already occupied.',
             ]);
         }
 
@@ -465,7 +578,7 @@ class DeploymentController extends Controller
             ->unique()
             ->values();
 
-        // Load license keys grouped by item_id along with status and seat usage when present.
+        // Load selectable license keys (excluding expired/inactive/full-seat) while keeping Expiring Soon available.
         $licenseKeysByItem = collect();
         $licenseTable = $this->resolveSoftwareLicenseTable();
 
@@ -477,6 +590,8 @@ class DeploymentController extends Controller
             $hasPropCol = Schema::hasColumn($licenseTable, 'property_id');
             $hasLocCol = Schema::hasColumn($licenseTable, 'location_id');
             $hasItemCol = Schema::hasColumn($licenseTable, 'item_id');
+            $hasRenewalCol = Schema::hasColumn($licenseTable, 'renewal_date');
+            $hasExpiryCol = Schema::hasColumn($licenseTable, 'expiration_date');
 
             $usedSeatsCol = $this->resolveUsedSeatsColumn($licenseTable);
             $totalSeatsCol = $this->resolveTotalSeatsColumn($licenseTable);
@@ -495,6 +610,12 @@ class DeploymentController extends Controller
                 if ($hasLocCol) {
                     $selectCols[] = 'location_id';
                 }
+                if ($hasRenewalCol) {
+                    $selectCols[] = 'renewal_date';
+                }
+                if ($hasExpiryCol) {
+                    $selectCols[] = 'expiration_date';
+                }
                 if ($usedSeatsCol !== null) {
                     $selectCols[] = DB::raw("{$usedSeatsCol} as used_seats");
                 }
@@ -504,12 +625,21 @@ class DeploymentController extends Controller
 
                 $licenseQuery = DB::table($licenseTable)->select($selectCols);
                 if ($hasStatusCol) {
-                    $licenseQuery->whereNotIn('status', ['Disposed', 'Lost', 'Revoked']);
+                    $licenseQuery->whereNotIn('status', [
+                        'Disposed',
+                        'Lost',
+                        'Revoked',
+                        'Expired',
+                        'Cancelled',
+                        'Canceled',
+                        'Suspended',
+                    ]);
                 }
 
                 $licenseKeysByItem = $licenseQuery
                     ->orderBy('id')
                     ->get()
+                    ->reject(fn ($lic) => $this->isLicenseRecordExpired($lic) || $this->isLicenseSeatCapacityFull($lic))
                     ->map(function ($lic) use ($keyCol, $hasStatusCol, $hasPropCol, $hasLocCol, $usedSeatsCol, $totalSeatsCol) {
                         $usedSeats = ($usedSeatsCol !== null && $lic->used_seats !== null)
                             ? (int) $lic->used_seats
@@ -779,6 +909,17 @@ class DeploymentController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:1'],
         ]);
 
+        if ($validated['record_type'] === 'Borrowing') {
+            foreach ($validated['items'] as $index => $line) {
+                $lineItemId = ! empty($line['item_id']) ? (int) $line['item_id'] : 0;
+                if (! empty($line['license_key_id']) || $this->isLicensedMasterItem($lineItemId)) {
+                    return back()->withErrors([
+                        "items.$index.item_id" => 'Licensed items cannot be borrowed.',
+                    ]);
+                }
+            }
+        }
+
         $user = $request->user() ?? Auth::user();
         $propertyId = isset($validated['property_id']) ? (int) $validated['property_id'] : null;
 
@@ -810,6 +951,12 @@ class DeploymentController extends Controller
                 $itemId = (int) $line['item_id'];
                 $assetUnitId = ! empty($line['asset_unit_id']) ? (int) $line['asset_unit_id'] : null;
                 $licenseKeyId = ! empty($line['license_key_id']) ? (int) $line['license_key_id'] : null;
+
+                if ($isBorrowing && ($licenseKeyId !== null || $this->isLicensedMasterItem($itemId))) {
+                    throw ValidationException::withMessages([
+                        "items.$index.item_id" => 'Licensed items cannot be borrowed.',
+                    ]);
+                }
 
                 $assetUnit = null;
                 $isBorrowedUnit = false;
@@ -1682,12 +1829,12 @@ class DeploymentController extends Controller
         $user = Auth::user();
         $deploymentPropertyId = $deployment->property_id !== null ? (int) $deployment->property_id : null;
         $requestorPropertyId = $this->extractRequestorPropertyId((string) ($deployment->remarks ?? ''));
-        $isPendingByRequestor = (string) $deployment->status === 'Pending'
+        $isPendingCancelByRequestor = (string) $deployment->status === 'Pending'
             && $requestorPropertyId !== null
             && $user?->property_id !== null
             && (int) $user->property_id === $requestorPropertyId;
 
-        if (! $isPendingByRequestor) {
+        if (! $isPendingCancelByRequestor) {
             if ($errorResponse = $this->authorizePropertyScope($user, $deploymentPropertyId)) {
                 return $errorResponse;
             }

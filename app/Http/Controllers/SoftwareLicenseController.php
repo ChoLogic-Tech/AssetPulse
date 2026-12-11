@@ -16,16 +16,6 @@ use Inertia\Response;
 
 class SoftwareLicenseController extends Controller
 {
-    // Sets the PostgreSQL session user ID so database audit triggers record the acting user
-    private function setAuditUser(Request $request): void
-    {
-        $userId = $request->user()?->id;
-
-        if ($userId !== null) {
-            DB::statement('SELECT public.fn_set_audit_user(?)', [$userId]);
-        }
-    }
-
     // Loads software subscriptions and dropdown options for the create/edit modal
     public function index(): Response
     {
@@ -102,8 +92,12 @@ class SoftwareLicenseController extends Controller
             'notes' => ['nullable', 'string'],
         ]);
 
-        DB::transaction(function () use ($request, $validated) {
-            $this->setAuditUser($request);
+        $validated['status'] = $this->resolveEffectiveStatus(
+            status: (string) ($validated['status'] ?? 'Active'),
+            renewalDate: $validated['renewal_date'] ?? null
+        );
+
+        DB::transaction(function () use ($validated) {
             $license = SoftwareLicense::create($validated);
 
             $softwareName = trim((string) $license->software_name);
@@ -116,7 +110,7 @@ class SoftwareLicenseController extends Controller
                 actionType: 'LICENSE_CREATE',
                 recordId: (int) $license->id,
                 description: sprintf(
-                    '%s created with %d of %d seats used, %s, and status %s',
+                    'Created %s with %d of %d seats used, %s, and status %s',
                     $softwareName,
                     (int) $license->seats_used,
                     (int) $license->seats_total,
@@ -155,7 +149,12 @@ class SoftwareLicenseController extends Controller
             'notes' => ['nullable', 'string'],
         ]);
 
-        DB::transaction(function () use ($request, $license, $validated) {
+        $validated['status'] = $this->resolveEffectiveStatus(
+            status: (string) ($validated['status'] ?? 'Active'),
+            renewalDate: $validated['renewal_date'] ?? null
+        );
+
+        DB::transaction(function () use ($license, $validated) {
             $oldName = (string) $license->software_name;
             $oldKey = (string) ($license->license_key ?? '');
             $oldType = (string) $license->license_type;
@@ -170,7 +169,6 @@ class SoftwareLicenseController extends Controller
             $oldSupplierId = (string) ($license->supplier_id ?? '');
             $oldNotes = (string) ($license->notes ?? '');
 
-            $this->setAuditUser($request);
             $license->update($validated);
 
             $newName = trim((string) $license->software_name);
@@ -280,6 +278,33 @@ class SoftwareLicenseController extends Controller
         return redirect()->back();
     }
 
+    // Derives status from renewal_date (Expired if past, Expiring Soon if today or within 30 days)
+    private function resolveEffectiveStatus(string $status, ?string $renewalDate): string
+    {
+        if (in_array($status, ['Cancelled', 'Suspended'], true)) {
+            return $status;
+        }
+
+        if ($renewalDate !== null && $renewalDate !== '') {
+            $today = now()->startOfDay();
+            $parsed = Carbon::parse($renewalDate)->startOfDay();
+
+            if ($parsed->lt($today)) {
+                return 'Expired';
+            }
+
+            if ($parsed->lte($today->copy()->addDays(30))) {
+                return 'Expiring Soon';
+            }
+
+            if (in_array($status, ['Expired', 'Expiring Soon'], true)) {
+                return 'Active';
+            }
+        }
+
+        return $status;
+    }
+
     // Joins readable change clauses naturally without dashes
     private function joinPhrases(array $phrases): string
     {
@@ -328,7 +353,7 @@ class SoftwareLicenseController extends Controller
         return 'LICENSE';
     }
 
-    // Inserts a readable row into audit_logs matching RoleController's pattern
+    // Inserts a readable row into audit_logs from the application layer
     private function writeAuditLog(
         string $actionType,
         int $recordId,
@@ -336,17 +361,9 @@ class SoftwareLicenseController extends Controller
         string $tag = 'LICENSE'
     ): void {
         $actor = Auth::user();
-        if (!$actor) {
+        if (! $actor) {
             return;
         }
-
-        // Replace the trigger-generated row for this record so the latest log stays clean and readable
-        DB::table('audit_logs')
-            ->where('table_name', 'software_licenses')
-            ->where('record_id', $recordId)
-            ->orderByDesc('id')
-            ->limit(1)
-            ->delete();
 
         DB::table('audit_logs')->insert([
             'user_id'     => $actor->id,

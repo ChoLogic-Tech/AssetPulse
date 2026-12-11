@@ -5,6 +5,43 @@ import { Head } from '@inertiajs/react';
 import { SoftwareLicenseModal } from '@/Components/Modals/SoftwareLicenseModal';
 import Can from '@/Components/Can';
 
+const EXPIRING_SOON_WINDOW_DAYS = 30;
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+const STATUS_BADGE_STYLES = {
+  Active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  'Expiring Soon': 'bg-amber-50 text-amber-700 border-amber-200',
+  Expired: 'bg-red-50 text-red-700 border-red-200',
+  Suspended: 'bg-orange-50 text-orange-700 border-orange-200',
+  Cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
+};
+
+const getStatusBadgeClass = (status) =>
+  STATUS_BADGE_STYLES[status] ?? 'bg-indigo-50 text-indigo-700 border-indigo-200';
+
+// Formats a Date object as local YYYY-MM-DD without UTC day shift
+const toLocalDateStr = (dateObj = new Date()) => {
+  const year = dateObj.getFullYear();
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+// Returns whole calendar days from today (0 = today, negative = past, positive = future)
+const getDaysUntilDate = (dateValue) => {
+  if (!dateValue) return null;
+  const dateStr = String(dateValue).slice(0, 10);
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+
+  const [year, month, day] = parts;
+  const targetUtcMs = Date.UTC(year, month - 1, day);
+  const now = new Date();
+  const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+
+  return Math.round((targetUtcMs - todayUtcMs) / MS_PER_DAY);
+};
+
 // Resolves SKU from an item object or an optional lookup map/array
 const resolveItemSku = (item, skuSource = {}) => {
   if (!item) return null;
@@ -48,6 +85,51 @@ const resolveItemSku = (item, skuSource = {}) => {
   return null;
 };
 
+// Resolves displayed status (Expired if past, Expiring Soon if today or within 30 days)
+const resolveDisplayStatus = (row) => {
+  const currentStatus = row?.status ?? 'Active';
+  if (['Cancelled', 'Suspended'].includes(currentStatus)) {
+    return currentStatus;
+  }
+
+  const daysUntil = getDaysUntilDate(row?.renewal_date);
+  if (daysUntil !== null) {
+    if (daysUntil < 0) {
+      return 'Expired';
+    }
+
+    if (daysUntil <= EXPIRING_SOON_WINDOW_DAYS) {
+      return 'Expiring Soon';
+    }
+
+    if (['Expired', 'Expiring Soon'].includes(currentStatus)) {
+      return 'Active';
+    }
+  }
+
+  return currentStatus;
+};
+
+// Returns a short badge suffix when renewal is today, upcoming, or already expired
+const getRenewalBadgeNote = (row, displayStatus) => {
+  if (['Cancelled', 'Suspended'].includes(row?.status ?? '')) return null;
+  const daysUntil = getDaysUntilDate(row?.renewal_date);
+  if (daysUntil === null) return null;
+
+  if (displayStatus === 'Expired') {
+    const overdueDays = Math.abs(daysUntil);
+    return overdueDays === 1 ? '1d overdue' : `${overdueDays}d overdue`;
+  }
+
+  if (displayStatus === 'Expiring Soon') {
+    if (daysUntil === 0) return 'Due today';
+    if (daysUntil === 1) return 'Tomorrow';
+    return `in ${daysUntil}d`;
+  }
+
+  return null;
+};
+
 export default function SoftwareLicenses({
   softwareLicenses = [],
   items = [],
@@ -85,14 +167,14 @@ export default function SoftwareLicenses({
 
   // Opens the modal in read-only view mode for a selected subscription
   const handleOpenView = (record) => {
-    setSelectedLicense(record);
+    setSelectedLicense({ ...record, status: resolveDisplayStatus(record) });
     setModalMode('view');
     setIsModalOpen(true);
   };
 
   // Opens the modal in edit mode for a selected subscription
   const handleOpenEdit = (record) => {
-    setSelectedLicense(record);
+    setSelectedLicense({ ...record, status: resolveDisplayStatus(record) });
     setModalMode('edit');
     setIsModalOpen(true);
   };
@@ -100,13 +182,14 @@ export default function SoftwareLicenses({
   // Filters rows by search term (name, key, or type) and selected status
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredLicenses = safeLicenses.filter((row) => {
+    const effectiveStatus = resolveDisplayStatus(row);
     const matchesSearch =
       !normalizedQuery ||
       row.software_name?.toLowerCase().includes(normalizedQuery) ||
       row.license_key?.toLowerCase().includes(normalizedQuery) ||
       row.license_type?.toLowerCase().includes(normalizedQuery);
 
-    const matchesStatus = !statusFilter || row.status === statusFilter;
+    const matchesStatus = !statusFilter || effectiveStatus === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
@@ -177,56 +260,68 @@ export default function SoftwareLicenses({
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filteredLicenses.length > 0 ? (
-                  filteredLicenses.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-900">{row.software_name}</div>
-                        <div className="text-xs font-mono text-slate-400 mt-0.5">
-                          {row.license_key || 'No key recorded'}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 text-xs">
-                        <div className="font-medium text-slate-800">{row.license_type}</div>
-                        <div className="text-slate-400">{row.billing_cycle || '—'}</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-xs font-mono">
-                        <span className="font-semibold text-slate-900">{row.seats_used}</span> /{' '}
-                        <span>{row.seats_total}</span> seats
-                      </td>
-                      <td className="py-3.5 px-4 text-xs text-slate-600">
-                        {row.renewal_date
-                          ? new Date(row.renewal_date).toLocaleDateString()
-                          : '—'}
-                      </td>
-                      <td className="py-3.5 px-4 text-xs">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
-                          {row.status}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenView(row)}
-                            title="View Subscription"
-                            className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                  filteredLicenses.map((row) => {
+                    const displayStatus = resolveDisplayStatus(row);
+                    const badgeNote = getRenewalBadgeNote(row, displayStatus);
+
+                    return (
+                      <tr key={row.id} className="hover:bg-slate-50/80 transition">
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-900">{row.software_name}</div>
+                          <div className="text-xs font-mono text-slate-400 mt-0.5">
+                            {row.license_key || 'No key recorded'}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-xs">
+                          <div className="font-medium text-slate-800">{row.license_type}</div>
+                          <div className="text-slate-400">{row.billing_cycle || '—'}</div>
+                        </td>
+                        <td className="py-3.5 px-4 text-xs font-mono">
+                          <span className="font-semibold text-slate-900">{row.seats_used}</span> /{' '}
+                          <span>{row.seats_total}</span> seats
+                        </td>
+                        <td className="py-3.5 px-4 text-xs text-slate-600">
+                          {row.renewal_date
+                            ? new Date(row.renewal_date).toLocaleDateString()
+                            : '—'}
+                        </td>
+                        <td className="py-3.5 px-4 text-xs">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-medium border ${getStatusBadgeClass(
+                              displayStatus
+                            )}`}
                           >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          <Can permission="Manage Software Licenses">
+                            <span>{displayStatus}</span>
+                            {badgeNote && (
+                              <span className="opacity-80 font-normal">({badgeNote})</span>
+                            )}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => handleOpenEdit(row)}
-                              title="Edit Subscription"
+                              onClick={() => handleOpenView(row)}
+                              title="View Subscription"
                               className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
                             >
-                              <Pencil className="w-4 h-4" />
+                              <Eye className="w-4 h-4" />
                             </button>
-                          </Can>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            <Can permission="Manage Software Licenses">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(row)}
+                                title="Edit Subscription"
+                                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-md transition"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                            </Can>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 ) : (
                   <tr>
                     <td colSpan="6" className="py-8 text-center text-slate-400 text-sm">

@@ -424,6 +424,31 @@ export function SoftwareLicenseModal({
     }
   };
 
+  // Automatically sets status to Expired when a past renewal/expiration date is chosen
+  const handleRenewalDateChange = (nextDate) => {
+    const isPastDate =
+      Boolean(nextDate) &&
+      String(nextDate).slice(0, 10) < new Date().toISOString().slice(0, 10);
+    const isManuallyStopped = ['Cancelled', 'Suspended'].includes(data.status);
+
+    if (isPastDate && !isManuallyStopped && data.status !== 'Expired') {
+      setData((prev) => ({
+        ...prev,
+        renewal_date: nextDate,
+        status: 'Expired',
+      }));
+      if (errors.renewal_date) {
+        clearErrors('renewal_date');
+      }
+      if (errors.status) {
+        clearErrors('status');
+      }
+      return;
+    }
+
+    handleFieldChange('renewal_date', nextDate);
+  };
+
   // Submits create or update requests with toast feedback
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -632,7 +657,7 @@ export function SoftwareLicenseModal({
                 className={`w-full px-3 py-2 text-sm border rounded-lg bg-white text-slate-800 outline-none transition focus:ring-2 disabled:bg-slate-50/80 disabled:text-slate-500 ${
                   seatsOverAllocated || errors.seats_used
                     ? 'border-red-500 focus:ring-red-500/20'
-                    : 'border-slate-200 hover:border-slate-300 focus:border-indigo-600 focus:ring-indigo-500/20'
+                    : 'border-slate-200 hover:border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20'
                 }`}
               />
               {errors.seats_used && (
@@ -681,7 +706,7 @@ export function SoftwareLicenseModal({
                 type="date"
                 disabled={isViewOnly}
                 value={data.renewal_date}
-                onChange={(e) => handleFieldChange('renewal_date', e.target.value)}
+                onChange={(e) => handleRenewalDateChange(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white text-slate-800 outline-none transition hover:border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50/80 disabled:text-slate-500"
               />
               {errors.renewal_date && (

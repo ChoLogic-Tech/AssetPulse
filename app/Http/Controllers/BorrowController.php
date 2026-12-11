@@ -15,6 +15,9 @@ use Illuminate\Validation\ValidationException;
 
 class BorrowController extends Controller
 {
+    // Toggle flag for future use: set to true to allow software license borrowing.
+    private const ALLOW_LICENSE_BORROWING = false;
+
     private const FULL_ACCESS_ROLES = [
         'super admin',
         'administrator',
@@ -23,6 +26,148 @@ class BorrowController extends Controller
     private const WAREHOUSE_AND_OWN_PROPERTY_ROLES = [
         'system administrator',
     ];
+
+    // Check whether software license borrowing is currently enabled.
+    private function isLicenseBorrowingEnabled(): bool
+    {
+        return self::ALLOW_LICENSE_BORROWING;
+    }
+
+    // Check if an item_masterlist entry is configured as a software license / license-key item.
+    private function isLicensedMasterItem(int $itemId): bool
+    {
+        if ($itemId <= 0 || ! Schema::hasTable('item_masterlist')) {
+            return false;
+        }
+
+        $selectCols = ['id'];
+        foreach (['is_license', 'is_licensed', 'has_license_key', 'track_license_key', 'tracking_type'] as $col) {
+            if (Schema::hasColumn('item_masterlist', $col)) {
+                $selectCols[] = $col;
+            }
+        }
+
+        $item = DB::table('item_masterlist')
+            ->where('id', $itemId)
+            ->first($selectCols);
+
+        if (! $item) {
+            return false;
+        }
+
+        foreach (['is_license', 'is_licensed', 'has_license_key', 'track_license_key'] as $flagCol) {
+            if (isset($item->{$flagCol}) && ! empty($item->{$flagCol})) {
+                return true;
+            }
+        }
+
+        if (isset($item->tracking_type)) {
+            $tracking = strtolower(trim((string) $item->tracking_type));
+            if (in_array($tracking, ['license', 'license_key', 'software_license'], true)) {
+                return true;
+            }
+        }
+
+        $seatSchema = $this->resolveLicenseSeatSchema();
+        if ($seatSchema !== null && Schema::hasColumn($seatSchema['table'], 'item_id')) {
+            return DB::table($seatSchema['table'])
+                ->where('item_id', $itemId)
+                ->exists();
+        }
+
+        return false;
+    }
+
+    // Resolve the software license table and its seat usage/capacity columns if present.
+    private function resolveLicenseSeatSchema(): ?array
+    {
+        $table = Schema::hasTable('software_licenses')
+            ? 'software_licenses'
+            : (Schema::hasTable('license_keys') ? 'license_keys' : null);
+
+        if ($table === null) {
+            return null;
+        }
+
+        $usedCol = collect(['seats_used', 'used_seats', 'assigned_seats', 'active_seats'])
+            ->first(fn ($col) => Schema::hasColumn($table, $col));
+        $totalCol = collect(['seats_total', 'total_seats', 'seats', 'max_seats', 'seat_limit'])
+            ->first(fn ($col) => Schema::hasColumn($table, $col));
+
+        return [
+            'table' => $table,
+            'used_col' => $usedCol,
+            'total_col' => $totalCol,
+        ];
+    }
+
+    // Check if a license record has all seats occupied (e.g. 2/2 seats), even when Active.
+    private function isLicenseSeatFull(object $license, ?string $usedCol, ?string $totalCol): bool
+    {
+        if ($totalCol === null || ! isset($license->{$totalCol}) || $license->{$totalCol} === null) {
+            return false;
+        }
+
+        $total = (int) $license->{$totalCol};
+        if ($total <= 0) {
+            return false;
+        }
+
+        $used = ($usedCol !== null && isset($license->{$usedCol}) && $license->{$usedCol} !== null)
+            ? (int) $license->{$usedCol}
+            : 0;
+
+        return $used >= $total;
+    }
+
+    // Check if a license record has enough remaining seats for the requested borrow quantity.
+    private function hasEnoughLicenseSeats(object $license, int $qty, ?string $usedCol, ?string $totalCol): bool
+    {
+        if ($this->isLicenseSeatFull($license, $usedCol, $totalCol)) {
+            return false;
+        }
+
+        if ($totalCol === null || ! isset($license->{$totalCol}) || $license->{$totalCol} === null) {
+            return true;
+        }
+
+        $total = (int) $license->{$totalCol};
+        if ($total <= 0) {
+            return true;
+        }
+
+        $used = ($usedCol !== null && isset($license->{$usedCol}) && $license->{$usedCol} !== null)
+            ? (int) $license->{$usedCol}
+            : 0;
+
+        return ($used + max(1, $qty)) <= $total;
+    }
+
+    // Validate license borrowing flag and seat occupancy when a license_key_id is supplied.
+    private function validateLicenseBorrowLine(int $licenseKeyId, int $qty, string $errorKey): void
+    {
+        if (! $this->isLicenseBorrowingEnabled()) {
+            throw ValidationException::withMessages([
+                $errorKey => 'Software license borrowing is currently disabled.',
+            ]);
+        }
+
+        $seatSchema = $this->resolveLicenseSeatSchema();
+        if ($seatSchema === null) {
+            return;
+        }
+
+        $license = DB::table($seatSchema['table'])
+            ->where('id', $licenseKeyId)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $license || ! $this->hasEnoughLicenseSeats($license, $qty, $seatSchema['used_col'], $seatSchema['total_col'])) {
+            throw ValidationException::withMessages([
+                $errorKey => 'All seats for this software license are already occupied or insufficient for the requested quantity.',
+            ]);
+        }
+    }
 
     // Apply the latest audit log actor (and action-specific actors) to deployment/borrow records.
     public static function attachLatestAuditActors(mixed $records): void
@@ -214,8 +359,19 @@ class BorrowController extends Controller
             'items' => ['required', 'array', 'min:1'],
             'items.*.item_id' => ['required', 'integer', 'exists:item_masterlist,id'],
             'items.*.asset_unit_id' => ['nullable', 'integer', 'exists:asset_units,id'],
+            'items.*.license_key_id' => ['nullable', 'integer'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
         ]);
+
+        // Block borrowing any licensed item or license key when license borrowing is disabled.
+        foreach ($validated['items'] as $index => $line) {
+            $lineItemId = ! empty($line['item_id']) ? (int) $line['item_id'] : 0;
+            if (! $this->isLicenseBorrowingEnabled() && (! empty($line['license_key_id']) || $this->isLicensedMasterItem($lineItemId))) {
+                return back()->withErrors([
+                    "items.$index.item_id" => 'Licensed items cannot be borrowed.',
+                ]);
+            }
+        }
 
         $user = $request->user() ?? Auth::user();
 
@@ -251,11 +407,22 @@ class BorrowController extends Controller
             : null;
 
         DB::transaction(function () use ($validated, $user, $borrowingPropertyId, $lendingPropertyId, $locationId) {
-            // Lock and verify stock or serialized unit availability on the lending property.
+            // Lock and verify stock, license seat availability, or serialized unit availability on the lending property.
             foreach ($validated['items'] as $index => $line) {
                 $qty = (int) $line['quantity'];
                 $itemId = (int) $line['item_id'];
                 $assetUnitId = ! empty($line['asset_unit_id']) ? (int) $line['asset_unit_id'] : null;
+                $licenseKeyId = ! empty($line['license_key_id']) ? (int) $line['license_key_id'] : null;
+
+                if (! $this->isLicenseBorrowingEnabled() && ($licenseKeyId !== null || $this->isLicensedMasterItem($itemId))) {
+                    throw ValidationException::withMessages([
+                        "items.$index.item_id" => 'Licensed items cannot be borrowed.',
+                    ]);
+                }
+
+                if ($licenseKeyId !== null) {
+                    $this->validateLicenseBorrowLine($licenseKeyId, $qty, "items.$index.license_key_id");
+                }
 
                 if ($assetUnitId !== null) {
                     $unit = AssetUnits::where('id', $assetUnitId)
@@ -1060,7 +1227,7 @@ class BorrowController extends Controller
 
         if ($targetPropertyId !== $userPropertyId) {
             return back()->withErrors([
-                'property_id' => 'You can only manage borrowings for your assigned property.',
+                'property_id' => 'You can only manage deployments and borrowings for your assigned property.',
             ]);
         }
 
